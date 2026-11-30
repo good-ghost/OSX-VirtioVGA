@@ -13,7 +13,6 @@ namespace {
 
 namespace p = vv::virtio::pci;
 
-constexpr size_t kMaxVirtioCaps = 16;
 // reset 완료 대기. QEMU는 즉시 0을 돌려주지만 사양은 시간을 정하지 않는다.
 constexpr uint32_t kResetTimeoutMs = 1000;
 constexpr uint32_t kResetPollIntervalMs = 1;
@@ -60,21 +59,19 @@ bool VirtioPciTransport::initWithDevice(IOPCIDevice *pci, uint32_t minDeviceCfgB
         return false;
     }
 
-    vv::pci::VirtioCap caps[kMaxVirtioCaps] = {};
-    const size_t count = vv::pci::findVirtioCaps(read8, read32, caps, kMaxVirtioCaps);
+    mCapCount = vv::pci::findVirtioCaps(read8, read32, mCaps, kMaxVirtioCaps);
 
     // BAR 크기는 PCI 계층이 할당한 장치 메모리 범위로 정한다. 없는 BAR는 0.
-    uint64_t barSizes[p::kBarCount] = {};
     for (uint8_t bar = 0; bar < p::kBarCount; ++bar) {
         IODeviceMemory *memory = pci->getDeviceMemoryWithRegister(barRegister(bar));
-        barSizes[bar] = memory != nullptr ? memory->getLength() : 0;
+        mBarSizes[bar] = memory != nullptr ? memory->getLength() : 0;
     }
 
-    const p::LayoutError error = p::buildLayout(caps, count, barSizes, minDeviceCfgBytes, mLayout);
+    const p::LayoutError error = p::buildLayout(mCaps, mCapCount, mBarSizes, minDeviceCfgBytes, mLayout);
     if (errorOut != nullptr) {
         *errorOut = error;
     }
-    VV_LOG_INFO("transport: %zu caps, layout=%s", count, p::layoutErrorName(error));
+    VV_LOG_INFO("transport: %zu caps, layout=%s", mCapCount, p::layoutErrorName(error));
     if (error != p::LayoutError::None) {
         return false;
     }
@@ -87,6 +84,17 @@ bool VirtioPciTransport::initWithDevice(IOPCIDevice *pci, uint32_t minDeviceCfgB
     }
     VV_LOG_INFO("transport: notify multiplier=%u", mLayout.notifyOffMultiplier);
     return true;
+}
+
+p::SharedRegionError VirtioPciTransport::findSharedRegion(uint8_t id, p::SharedRegion &out) const
+{
+    return p::findSharedRegion(mCaps, mCapCount, id, mLayout, mBarSizes, out);
+}
+
+uint64_t VirtioPciTransport::physicalAddress(const p::SharedRegion &region) const
+{
+    IODeviceMemory *memory = mPci->getDeviceMemoryWithRegister(barRegister(region.bar));
+    return memory != nullptr ? memory->getPhysicalAddress() + region.offset : 0;
 }
 
 bool VirtioPciTransport::mapRegion(const p::Region &region)

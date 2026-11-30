@@ -4,6 +4,7 @@
 // WI-1.004: 큐 등록 (§4.1.5.1.3).
 // WI-1.005: MSI-X 벡터 배정(다시 읽어 장치가 받아들였는지 확인), ISR 읽기, device config 쓰기.
 // WI-1.007: 큐 알림(notify).
+// WI-7.003: 공유 메모리 영역 찾기.
 // GPU 코드와 분리해 다른 virtio 장치에도 쓸 수 있게 둔다.
 #pragma once
 
@@ -24,6 +25,11 @@ public:
                                           vv::virtio::pci::LayoutError *errorOut);
 
     const vv::virtio::pci::Layout &layout() const { return mLayout; }
+
+    // 번호가 id인 공유 메모리 영역 (§4.1.4.7, WI-7.003). 매핑하지 않고 위치와 길이만 찾아 검사한다.
+    vv::virtio::pci::SharedRegionError findSharedRegion(uint8_t id, vv::virtio::pci::SharedRegion &out) const;
+    // 영역이 시작하는 물리 주소 (진단용). BAR가 없으면 0.
+    uint64_t physicalAddress(const vv::virtio::pci::SharedRegion &region) const;
 
     // 영역 안의 오프셋만 허용한다. 범위를 벗어나면 0을 돌려주고 false를 out에 남긴다.
     uint8_t commonRead8(uint32_t offset, bool *ok = nullptr) const;
@@ -70,7 +76,12 @@ private:
     bool mapRegion(const vv::virtio::pci::Region &region);
     volatile uint8_t *regionAddress(const vv::virtio::pci::Region &region, uint32_t offset, uint32_t width) const;
 
+    static constexpr size_t kMaxVirtioCaps = 16;
+
     IOPCIDevice *mPci = nullptr;
     IOMemoryMap *mBarMaps[vv::virtio::pci::kBarCount] = {};
     vv::virtio::pci::Layout mLayout;
+    vv::pci::VirtioCap mCaps[kMaxVirtioCaps] = {};
+    size_t mCapCount = 0;
+    uint64_t mBarSizes[vv::virtio::pci::kBarCount] = {};
 };

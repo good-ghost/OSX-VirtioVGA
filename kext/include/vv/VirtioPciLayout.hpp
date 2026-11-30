@@ -93,7 +93,7 @@ inline LayoutError buildLayout(const vv::pci::VirtioCap *caps, size_t count, con
         case capType::kNotifyCfg: slot = &out.notify; break;
         case capType::kIsrCfg: slot = &out.isr; break;
         case capType::kDeviceCfg: slot = &out.device; break;
-        default: break;  // pci cfg 창, 공유 메모리, vendor cfg는 쓰지 않는다
+        default: break;  // pci cfg 창, vendor cfg는 쓰지 않는다. 공유 메모리는 findSharedRegion이 따로 본다
         }
         if (slot == nullptr || slot->present || cap.bar >= kBarCount) {
             continue;
@@ -126,6 +126,87 @@ inline LayoutError buildLayout(const vv::pci::VirtioCap *caps, size_t count, con
         return LayoutError::BadNotifyMultiplier;
     }
     return LayoutError::None;
+}
+
+// 공유 메모리 영역 (§4.1.4.7, WI-7.003, REQ-010 v1.5). 레지스터 영역과 달리 64비트 범위를 가진다.
+// 없거나 쓸 수 없어도 2D 동작에는 영향이 없으므로 buildLayout의 오류와 따로 다룬다.
+struct SharedRegion {
+    uint8_t bar = 0;
+    uint64_t offset = 0;
+    uint64_t length = 0;
+};
+
+// 사용자 공간에 page 단위로 매핑하므로 시작과 길이가 page의 배수여야 한다.
+inline constexpr uint64_t kSharedRegionAlign = 4096;
+
+enum class SharedRegionError {
+    None,
+    Missing,       // 그 번호의 영역이 없다
+    Empty,
+    Overflow,      // offset + length가 64비트를 넘는다
+    OutsideBar,    // BAR가 없거나 범위를 넘는다
+    Misaligned,
+    RegisterBar,   // 레지스터 영역과 BAR를 같이 쓴다. 사용자 공간에 레지스터가 보일 수 있어 거절한다
+};
+
+constexpr const char *sharedRegionErrorName(SharedRegionError error)
+{
+    switch (error) {
+    case SharedRegionError::None: return "none";
+    case SharedRegionError::Missing: return "missing";
+    case SharedRegionError::Empty: return "empty";
+    case SharedRegionError::Overflow: return "overflow";
+    case SharedRegionError::OutsideBar: return "outside-bar";
+    case SharedRegionError::Misaligned: return "misaligned";
+    case SharedRegionError::RegisterBar: return "register-bar";
+    }
+    return "unknown";
+}
+
+constexpr SharedRegionError checkSharedRegion(const SharedRegion &region, const Layout &layout,
+                                              const uint64_t (&barSizes)[kBarCount])
+{
+    if (region.length == 0) {
+        return SharedRegionError::Empty;
+    }
+    if (region.offset > UINT64_MAX - region.length) {
+        return SharedRegionError::Overflow;
+    }
+    if (region.bar >= kBarCount || region.offset + region.length > barSizes[region.bar]) {
+        return SharedRegionError::OutsideBar;
+    }
+    if (region.offset % kSharedRegionAlign != 0 || region.length % kSharedRegionAlign != 0) {
+        return SharedRegionError::Misaligned;
+    }
+    const Region *const registers[] = {&layout.common, &layout.notify, &layout.isr, &layout.device};
+    for (const Region *reg : registers) {
+        if (reg->present && reg->bar == region.bar) {
+            return SharedRegionError::RegisterBar;
+        }
+    }
+    return SharedRegionError::None;
+}
+
+// 번호가 id인 첫 공유 메모리 영역을 찾아 검사한다 (§4.1.4.7: id는 장치 안에서 하나뿐이다). 쓸 수 있으면 out을 채운다.
+inline SharedRegionError findSharedRegion(const vv::pci::VirtioCap *caps, size_t count, uint8_t id,
+                                          const Layout &layout, const uint64_t (&barSizes)[kBarCount],
+                                          SharedRegion &out)
+{
+    out = SharedRegion{};
+    for (size_t i = 0; i < count; ++i) {
+        const vv::pci::VirtioCap &cap = caps[i];
+        if (cap.cfgType != capType::kSharedMemoryCfg || cap.id != id) {
+            continue;
+        }
+        const SharedRegion region{cap.bar, (uint64_t{cap.offsetHi} << 32) | cap.offset,
+                                  (uint64_t{cap.lengthHi} << 32) | cap.length};
+        const SharedRegionError error = checkSharedRegion(region, layout, barSizes);
+        if (error == SharedRegionError::None) {
+            out = region;
+        }
+        return error;
+    }
+    return SharedRegionError::Missing;
 }
 
 // 원하는 크기와 장치 최대 크기 중 작은 쪽 이하의 가장 큰 2의 거듭제곱. 장치 최대가 0이면 큐가 없다는 뜻이라 0.

@@ -115,6 +115,8 @@ private:
     void failDevice(const char *reason);
     void publishPciDiagnostics(IOPCIDevice *pci);
     void publishInterruptSources();
+    // Venus가 쓸 hostmem 창의 위치를 속성으로 남긴다 (WI-7.003, REQ-088). 매핑하지 않는다.
+    void publishHostVisibleWindow();
     void startTimers();
     void stopTimers();
     void checkStatus();

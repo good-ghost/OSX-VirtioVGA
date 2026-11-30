@@ -87,7 +87,7 @@ On a device reset, all contexts are marked `lost`, waiting calls are woken and u
 ### 4.4 The hostmem window
 
 - The capability parser gains `cfg_type` 8 (`virtio_pci_cap64`). Only `id=1` (HOST_VISIBLE) is used.
-- 64-bit offset + length overflow and the BAR range are checked. 3D is turned off if the BAR length is 0 or the range is exceeded.
+- 64-bit offset + length overflow and the BAR range are checked. 3D is turned off if the BAR length is 0, the range is exceeded, it is not page aligned, or it shares a BAR with a register region.
 - Addresses in the window are handed out by a kernel-independent range allocator (`vv/RangeAllocator.hpp`), starting with 4 KiB units.
 - The whole window is not mapped in the kernel. Only the needed parts are mapped into user tasks.
 - The caching attribute follows the device's `map_info`: 1=cached, 2=uncached, 3=write-combine. Unknown values are rejected.

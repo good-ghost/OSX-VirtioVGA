@@ -294,7 +294,7 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
 | ------ | --------- | --------------------------------------------------- | ------- |
 | [X]    | WI-7.001  | Turn on only the host options and check 0.9.1 boot and 2D (V-01, V-02) | 0.5 |
 | [X]    | WI-7.002  | Command slot conversion (no 3D) and 2D regression tests | 3 |
-| [ ]    | WI-7.003  | Shared memory capability, window allocator | 1.5 |
+| [X]    | WI-7.003  | Shared memory capability, window allocator | 1.5 |
 | [ ]    | WI-7.004  | Feature negotiation, capset query | 1 |
 | [ ]    | WI-7.005  | Contexts, submission, fence timelines | 3 |
 | [ ]    | WI-7.006  | Blob creation, mapping, release and lifetime management | 3 |
@@ -310,8 +310,8 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
   - [X] Unit tests for the command slot pool, out-of-order responses and the 2D reservation pass — 14 in `CommandSlotsTests`, 100 in total pass (ASan, UBSan). kext 0.9.2
   - [X] Without 3D commands, 2D tests (100 mode switches, sleep, cursor) are the same as before — 2026-11-30 overlay (Venus options on), 0.9.2: all 82146 commands completed; 0 timeouts, errors, recoveries, device errors and flush errors; 0 panics; sleep 3/3; 2 window size switches; driver object counts unchanged. Mode switching 94/100; all 6 failures are 640×480, and 0.9.1 (original) fails the same single mode of 18 in the same way (existing problem, T-06). Device reset recovery not tested (WI-7.008). Screen and cursor confirmed visually by the user (normal)
 - WI-7.003
-  - [ ] Unit tests for `cfg_type` 8 parsing and range checks pass
-  - [ ] Unit tests for the window allocator (fragmentation, exhaustion, overflow) pass
+  - [X] Unit tests for `cfg_type` 8 parsing and range checks pass — 8 tests (64-bit values, short capability, overflow, outside the BAR, alignment, same BAR as registers). kext 0.9.3 records the window it finds in `VVHostVisible`. The value on the real device is checked in the WI-7.004 installation test
+  - [X] Unit tests for the window allocator (fragmentation, exhaustion, overflow) pass — 9 tests (including 20000 random steps with overlap checks), 117 in total pass. The allocator is connected to the kext in WI-7.006
 - WI-7.004
   - [ ] Negotiation unit tests for `vvideo_3d` off, on and missing features pass
   - [ ] Read the Venus capset on the real device; the negotiated value with it off is the same as 0.9.1

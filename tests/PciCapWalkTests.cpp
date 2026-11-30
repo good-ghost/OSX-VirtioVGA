@@ -130,3 +130,42 @@ VV_TEST(pciCaps_outputFull_stopsAtMax)
     vv::pci::VirtioCap caps[2] = {};
     VV_EXPECT(vv::pci::findVirtioCaps(reader8(c), reader32(c), caps, 2) == 2);
 }
+
+VV_TEST(pciCaps_sharedMemory_reads64BitFields)
+{
+    FakeConfig c;
+    c.bytes[vv::pci::kCapabilitiesPointer] = 0x40;
+    c.addVirtioCap(0x40, 0x00, vv::virtio::pci::capType::kSharedMemoryCfg, 4, 0x1000, 0x10000000, 24);
+    c.bytes[0x45] = 1;
+    c.write32(0x40 + 16, 0x2);
+    c.write32(0x40 + 20, 0x3);
+    vv::pci::VirtioCap caps[2] = {};
+    VV_EXPECT(vv::pci::findVirtioCaps(reader8(c), reader32(c), caps, 2) == 1);
+    VV_EXPECT(caps[0].id == 1 && caps[0].bar == 4);
+    VV_EXPECT(caps[0].offset == 0x1000 && caps[0].offsetHi == 0x2);
+    VV_EXPECT(caps[0].length == 0x10000000 && caps[0].lengthHi == 0x3);
+}
+
+VV_TEST(pciCaps_sharedMemory_tooShort_skipped)
+{
+    FakeConfig c;
+    c.bytes[vv::pci::kCapabilitiesPointer] = 0x40;
+    c.addVirtioCap(0x40, 0x60, vv::virtio::pci::capType::kSharedMemoryCfg, 4, 0, 0x1000, 23);
+    c.addVirtioCap(0x60, 0xF0, 4, 2, 0x100, 0x100);
+    c.addVirtioCap(0xF0, 0x00, vv::virtio::pci::capType::kSharedMemoryCfg, 4, 0, 0x1000, 24);  // 256을 넘음
+    vv::pci::VirtioCap caps[4] = {};
+    VV_EXPECT(vv::pci::findVirtioCaps(reader8(c), reader32(c), caps, 4) == 1);
+    VV_EXPECT(caps[0].cfgType == 4);
+}
+
+VV_TEST(pciCaps_otherTypes_ignoreCap64Fields)
+{
+    FakeConfig c;
+    c.bytes[vv::pci::kCapabilitiesPointer] = 0x40;
+    c.addVirtioCap(0x40, 0x00, 1, 2, 0x1000, 0x800, 24);
+    c.write32(0x40 + 16, 0xFFFFFFFF);
+    c.write32(0x40 + 20, 0xFFFFFFFF);
+    vv::pci::VirtioCap caps[1] = {};
+    VV_EXPECT(vv::pci::findVirtioCaps(reader8(c), reader32(c), caps, 1) == 1);
+    VV_EXPECT(caps[0].offsetHi == 0 && caps[0].lengthHi == 0);
+}

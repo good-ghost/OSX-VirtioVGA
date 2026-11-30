@@ -158,6 +158,7 @@ bool VirtioGpuDevice::start(IOService *provider)
         failDevice(mTransport == nullptr ? "transport" : "injected:transport");
         return true;
     }
+    publishHostVisibleWindow();
     mIrqMode = irqModeFromBootArgs();
     mGate = IOCommandGate::commandGate(this);
     mCommandBuffer = VVDmaBuffer::withLength(kCommandBufferBytes * kDisplaySlotCount);
@@ -502,6 +503,22 @@ void VirtioGpuDevice::publishInterruptSources()
     }
     setProperty("VVInterruptSources", summary);
     VV_LOG_INFO("gpu: interrupt sources %s", summary);
+}
+
+void VirtioGpuDevice::publishHostVisibleWindow()
+{
+    v::pci::SharedRegion region;
+    const auto error = mTransport->findSharedRegion(v::gpu::kShmIdHostVisible, region);
+    char summary[kSummaryBytes];
+    if (error == v::pci::SharedRegionError::None) {
+        snprintf(summary, sizeof(summary), "bar=%u off=0x%llx len=0x%llx phys=0x%llx", region.bar, region.offset,
+                 region.length, mTransport->physicalAddress(region));
+    } else {
+        // 창이 없는 것은 오류가 아니다(hostmem을 켜지 않은 구성). 2D 동작에는 영향이 없다.
+        snprintf(summary, sizeof(summary), "unavailable:%s", v::pci::sharedRegionErrorName(error));
+    }
+    setProperty("VVHostVisible", summary);
+    VV_LOG_INFO("gpu: host visible window %s", summary);
 }
 
 void VirtioGpuDevice::handleQueueEvent(unsigned queue)

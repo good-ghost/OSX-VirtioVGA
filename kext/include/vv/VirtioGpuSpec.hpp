@@ -33,6 +33,9 @@ inline constexpr unsigned kResourceBlob = 3;
 inline constexpr unsigned kContextInit = 4;
 } // namespace feature
 
+// §5.7.3 Shared memory regions (enum virtio_gpu_shm_id)
+inline constexpr uint8_t kShmIdHostVisible = 1;
+
 // §5.7.4 Device configuration layout
 inline constexpr uint32_t kEventDisplay = 1u << 0;
 inline constexpr uint32_t kMaxScanouts = 16;

@@ -87,7 +87,7 @@ UNMAP·UNREF가 진행 중인 동안에는 2D 명령의 1초 기한도 멈춥니
 ### 4.4 hostmem 창
 
 - capability 파서에 `cfg_type` 8(`virtio_pci_cap64`)을 추가합니다. `id=1`(HOST_VISIBLE)만 씁니다.
-- 64비트 offset·length의 덧셈 넘침과 BAR 범위를 검사합니다. BAR 길이가 0이거나 범위를 벗어나면 3D를 끕니다.
+- 64비트 offset·length의 덧셈 넘침과 BAR 범위를 검사합니다. BAR 길이가 0이거나 범위를 벗어나거나, page 정렬이 아니거나, 레지스터 영역과 같은 BAR면 3D를 끕니다.
 - 창 안의 주소는 커널 의존이 없는 범위 할당기(`vv/RangeAllocator.hpp`)로 나눠 줍니다. 4 KiB 단위로 시작합니다.
 - 창 전체를 커널에 매핑하지 않습니다. 필요한 부분만 사용자 task에 매핑합니다.
 - 캐시 속성은 장치가 준 `map_info`를 그대로 따릅니다. 1=cached, 2=uncached, 3=write-combine. 모르는 값은 거절합니다.

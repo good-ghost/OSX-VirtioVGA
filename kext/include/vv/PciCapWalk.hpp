@@ -34,6 +34,11 @@ inline constexpr uint8_t kVirtioCapLengthOffset = 12;
 inline constexpr uint8_t kVirtioNotifyMultiplierOffset = 16;
 inline constexpr uint8_t kVirtioCapMinLen = 16;
 inline constexpr uint8_t kVirtioNotifyCapMinLen = 20;
+// struct virtio_pci_cap64 (§4.1.4, 공유 메모리 §4.1.4.7): cap 뒤에 offset_hi, length_hi가 붙는다
+inline constexpr uint8_t kVirtioCapIdOffset = 5;
+inline constexpr uint8_t kVirtioCap64OffsetHiOffset = 16;
+inline constexpr uint8_t kVirtioCap64LengthHiOffset = 20;
+inline constexpr uint8_t kVirtioCap64MinLen = 24;
 
 struct VirtioCap {
     uint8_t capOffset;            // 설정 공간에서의 위치
@@ -42,6 +47,10 @@ struct VirtioCap {
     uint32_t offset;
     uint32_t length;
     uint32_t notifyOffMultiplier;  // cfgType == notify일 때만 의미가 있다
+    // 아래는 cfgType == 공유 메모리일 때만 의미가 있다 (WI-7.003)
+    uint8_t id = 0;         // 장치 종류별 공유 메모리 번호
+    uint32_t offsetHi = 0;  // offset의 상위 32비트
+    uint32_t lengthHi = 0;  // length의 상위 32비트
 };
 
 // 읽기 함수 형태: Read8 = uint8_t(uint8_t offset), Read16 = uint16_t(uint8_t), Read32 = uint32_t(uint8_t)
@@ -91,6 +100,7 @@ uint8_t findCapability(Read8 &&read8, uint8_t capId)
 }
 
 // virtio vendor capability를 out에 최대 maxCaps개 채운다. 반환: 찾은 개수(유효한 것만).
+// 공유 메모리(cfg_type 8)는 cap64보다 짧으면 버린다.
 // cap_len이 구조체보다 짧거나, 구조체가 설정 공간 끝을 넘거나, BAR 번호가 5를 넘으면 버린다.
 template <typename Read8, typename Read32>
 size_t findVirtioCaps(Read8 &&read8, Read32 &&read32, VirtioCap *out, size_t maxCaps)
@@ -116,6 +126,14 @@ size_t findVirtioCaps(Read8 &&read8, Read32 &&read32, VirtioCap *out, size_t max
         cap.length = read32(static_cast<uint8_t>(offset + kVirtioCapLengthOffset));
         if (cap.cfgType == virtio::pci::capType::kNotifyCfg && capLen >= kVirtioNotifyCapMinLen) {
             cap.notifyOffMultiplier = read32(static_cast<uint8_t>(offset + kVirtioNotifyMultiplierOffset));
+        }
+        if (cap.cfgType == virtio::pci::capType::kSharedMemoryCfg) {
+            if (capLen < kVirtioCap64MinLen) {
+                return true;  // 상위 32비트를 읽을 수 없으면 범위를 알 수 없다
+            }
+            cap.id = read8(static_cast<uint8_t>(offset + kVirtioCapIdOffset));
+            cap.offsetHi = read32(static_cast<uint8_t>(offset + kVirtioCap64OffsetHiOffset));
+            cap.lengthHi = read32(static_cast<uint8_t>(offset + kVirtioCap64LengthHiOffset));
         }
         if (count < maxCaps) {
             out[count++] = cap;

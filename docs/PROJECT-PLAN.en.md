@@ -4,14 +4,14 @@ English | [한국어](PROJECT-PLAN.md)
 
 | Item      | Content                                           |
 | --------- | ------------------------------------------------- |
-| Baseline document | [REQUIREMENT.md](REQUIREMENT.en.md) v1.0 (2026-11-23) |
+| Baseline document | [REQUIREMENT.md](REQUIREMENT.en.md) v1.5 (2026-11-30) |
 | Written   | 2026-11-23                                        |
 
 ## 1. Overview
 
 Build a 2D framebuffer kext that drives the QEMU `virtio-vga` (`1af4:1050`) device in an OSX-KVM guest (macOS 15.8.3, x86_64). Currently the generic `IONDRVFramebuffer` uses a single 1280×800 mode and reports VRAM as "3 MB". This driver solves resolution selection (up to 2560×1600, including HiDPI) and the VRAM display (128 MiB).
 
-Metal acceleration, the Sequoia wallpaper, and transparency effects are out of scope (REQUIREMENT §2.5.2, Q-12).
+Metal acceleration, the Sequoia wallpaper, and transparency effects are out of scope (REQUIREMENT §2.5.2, Q-12). Venus/Vulkan proceeds in P7 and P8 as an optional feature (REQUIREMENT v1.5 §5.9, [design](VENUS-DESIGN.en.md)).
 
 ## 2. Schedule
 
@@ -26,7 +26,9 @@ No deadline or overall duration constraint was given. Only man-day estimates for
 | P4    | Cursor, power, optimization | 5 | 7.0  | 49.0  |                                            |
 | P5    | Stabilization and documentation | 10 | 9.5 | 58.5 | **M3**: stable version (passes AC-01~09) |
 | P6    | Extensions (optional, Could) | 2 | 4.5 | 63.0  |                                            |
-| Total |                      | 51    | 63.0    |       |                                            |
+| P7    | Venus kernel transport (optional) | 8 | 17.5 | 80.5 | **M4**: kernel transport complete (AC-10 to 12) |
+| P8    | Guest Vulkan (optional) | 4  | 13.0    | 93.5  | **M5**: guest Vulkan (AC-13)               |
+| Total |                      | 63    | 93.5    |       |                                            |
 
 ## 3. Working rules
 
@@ -284,6 +286,66 @@ No deadline or overall duration constraint was given. Only man-day estimates for
   - [ ] With `max_outputs=2`, two monitors appear in System Settings and each produces output
   - On hold (2026-11-25, user decision): in the trial implementation (0.0.49), a second output enabled at boot was drawn, but WindowServer did not open an output enabled at runtime, and with two outputs there were keyboard failure, a hang on restart, and the screen turning off when the tab was detached. Reverted to 0.0.48; the trial code was not kept (deleted in the 2026-11-25 cleanup)
 
+### P7. Venus kernel transport (optional)
+
+The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `feature/venus-metal` branch. If WI-7.001 does not boot, the later WIs are not done.
+
+| Status | ID        | Description                                         | Man-day |
+| ------ | --------- | --------------------------------------------------- | ------- |
+| [X]    | WI-7.001  | Turn on only the host options and check 0.9.1 boot and 2D (V-01, V-02) | 0.5 |
+| [ ]    | WI-7.002  | Command slot conversion (no 3D) and 2D regression tests | 3 |
+| [ ]    | WI-7.003  | Shared memory capability, window allocator | 1.5 |
+| [ ]    | WI-7.004  | Feature negotiation, capset query | 1 |
+| [ ]    | WI-7.005  | Contexts, submission, fence timelines | 3 |
+| [ ]    | WI-7.006  | Blob creation, mapping, release and lifetime management | 3 |
+| [ ]    | WI-7.007  | User client, access limits, input validation | 2.5 |
+| [ ]    | WI-7.008  | Test tools; kill, random input and reset tests | 3 |
+
+- WI-7.001
+  - [X] 0.9.1 boots with the new host options (`venus=on,blob=on,hostmem=256M`) and the screen is shown — confirmed on an overlay disk, 2026-11-30. `driver-ok`, 1600×900, RESOURCE_BLOB added to the device features (1104611901467), negotiated value unchanged (4294967298)
+  - [X] Recorded the address and length of the hostmem BAR and the location of the MSI-X BAR (V-01, V-02) — hostmem `0x90000000`, 256 MiB (below 4 GiB). The 4 KiB BAR (MSI-X) moved from the end of the list to right after BAR0. Larger windows not tested
+  - [X] Interrupts, screen transfer, resolution switching and reboot are the same as before — interrupts (MSI-X, 12320) and screen transfer (5766) confirmed with 0 errors, timeouts and recoveries. Resolution switching and reboot inside the overlay confirmed by the user (normal)
+  - [X] If it fails, confirmed that reverting only the host options boots the existing configuration — the original booted normally after the test (no RESOURCE_BLOB, 0 errors)
+- WI-7.002
+  - [ ] Unit tests for the command slot pool, out-of-order responses and the 2D reservation pass
+  - [ ] Without 3D commands, 2D tests (100 mode switches, sleep, cursor) are the same as before
+- WI-7.003
+  - [ ] Unit tests for `cfg_type` 8 parsing and range checks pass
+  - [ ] Unit tests for the window allocator (fragmentation, exhaustion, overflow) pass
+- WI-7.004
+  - [ ] Negotiation unit tests for `vvideo_3d` off, on and missing features pass
+  - [ ] Read the Venus capset on the real device; the negotiated value with it off is the same as 0.9.1
+- WI-7.005
+  - [ ] No errors in 1000 context creations and destructions
+  - [ ] Fence timeline unit tests pass and there is no device reset during long work
+- WI-7.006
+  - [ ] After 1000 blob creations, mappings and releases, window usage returns to the starting value
+  - [ ] Writes and reads of mapped memory match (V-03)
+- WI-7.007
+  - [ ] Only root and the console user can open it
+  - [ ] Boundary value tests of all calls return errors with no panic
+- WI-7.008
+  - [ ] Passed AC-10, AC-11 and AC-12
+
+### P8. Guest Vulkan (optional)
+
+| Status | ID        | Description                                         | Man-day |
+| ------ | --------- | --------------------------------------------------- | ------- |
+| [ ]    | WI-8.001  | Study the Mesa Venus macOS build | 2 |
+| [ ]    | WI-8.002  | Renderer backend and synchronization | 5 |
+| [ ]    | WI-8.003  | `vulkaninfo`, compute and offscreen rendering tests | 3 |
+| [ ]    | WI-8.004  | Performance and 24-hour tests, documents | 3 |
+
+- WI-8.001
+  - [ ] Pinned the Mesa version and recorded whether it builds and which tools are needed (V-10)
+- WI-8.002
+  - [ ] Creates a Vulkan instance and device with the macOS renderer backend
+- WI-8.003
+  - [ ] Passed AC-13
+- WI-8.004
+  - [ ] Recorded performance (including fence latency)
+  - [ ] Passed NFR-016 (24 hours)
+
 ## 5. Requirements traceability
 
 Requirements marked `W` (excluded from this scope) have no WI.
@@ -344,6 +406,15 @@ Requirements marked `W` (excluded from this scope) have no WI.
 | REQ-073  | W    | (excluded)                      |
 | REQ-074  | C    | WI-5.008                        |
 | REQ-075  | M    | WI-0.007                        |
+| REQ-080  | M    | WI-7.004                        |
+| REQ-081  | M    | WI-7.004                        |
+| REQ-082  | M    | WI-7.002, WI-7.005              |
+| REQ-083  | M    | WI-7.003, WI-7.006              |
+| REQ-084  | M    | WI-7.005                        |
+| REQ-085  | M    | WI-7.007                        |
+| REQ-086  | M    | WI-7.006, WI-7.008              |
+| REQ-087  | S    | WI-8.001, WI-8.002, WI-8.003    |
+| REQ-088  | S    | WI-7.008                        |
 | NFR-001  |      | WI-4.003, WI-5.001              |
 | NFR-002  |      | WI-5.002                        |
 | NFR-003  |      | WI-5.003                        |
@@ -357,6 +428,10 @@ Requirements marked `W` (excluded from this scope) have no WI.
 | NFR-011  |      | WI-0.008                        |
 | NFR-012  |      | WI-0.008, WI-5.009              |
 | NFR-013  |      | WI-0.004                        |
+| NFR-014  |      | WI-7.007                        |
+| NFR-015  |      | WI-7.004, WI-7.008              |
+| NFR-016  |      | WI-8.004                        |
+| NFR-017  |      | WI-7.008, WI-8.004              |
 
 ## 6. Technical points found during planning
 

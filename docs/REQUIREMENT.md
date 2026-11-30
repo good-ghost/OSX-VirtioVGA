@@ -7,7 +7,7 @@
 | 항목      | 내용                                                         |
 | --------- | ------------------------------------------------------------ |
 | 문서      | `docs/REQUIREMENT.md`                                        |
-| 버전      | 1.4                                                          |
+| 버전      | 1.5                                                          |
 | 작성일    | 2026-11-23                                                   |
 | 상태      | 확정 — 모든 Open Question 답변 완료. 이후 변경은 변경 이력에 남깁니다 |
 | 대상      | OSX-KVM 게스트 macOS용 virtio-gpu 2D 프레임버퍼 드라이버(kext) |
@@ -30,6 +30,7 @@
 | 1.2  | 2026-11-24 | ENHANCE | Q-01 변경 시험 성공으로 확정: SIP 0x201 + `/Library/Extensions`(보조 kernel collection) + `kmutil load -z`. REQ-070·071 설치·롤백 경로를 이 방식으로 바꿈 |
 | 1.3  | 2026-11-25 | ENHANCE | **NFR-003 변경**(사용자 승인 "Change to reboot"): 화면 사용 중 `kmutil unload`가 VM을 패닉 상태로 멈추게 함(WI-5.003). "언로드 후 재로드"를 "재부팅으로 교체"로 바꿈 |
 | 1.4  | 2026-11-25 | ENHANCE | **REQ-062 변경**(사용자 승인 "요구사항 문구 변경하고, 카드이름 'Virtio GPU' 사용"): `SPDisplaysReporter`에는 "Kernel Extension Info"의 값으로 "No Kext Loaded" 문구만 있고, 프레임버퍼가 IONDRV일 때만 그 줄을 보여 주는 것으로 보여 드라이버 이름을 표시할 수 없습니다. "No Kext Loaded"가 사라지는 것과 GPU 이름 표시로 바꿈 |
+| 1.5  | 2026-11-30 | ENHANCE | **Venus/Vulkan을 선택 기능으로 추가**(사용자 승인 "권장안 승인", Q-14~17 모두 A): §4.1·4.2, REQ-007·010·024·027·074, NFR-007, HST-001, Q-12를 보완하고 REQ-080~088, NFR-014~017, HST-007, AC-10~13, R-10~15, P7·P8, Q-14~17을 추가. 기본값(`vvideo_3d` 꺼짐)의 동작과 SIP 0x201은 바꾸지 않음. 설계는 VENUS-DESIGN.md |
 
 ### 1.2 용어
 
@@ -175,14 +176,15 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 - virtio 1.x modern PCI 전송 계층(게스트 쪽 자체 구현)
 - virtio-gpu **2D** 명령 세트, EDID, 하드웨어 커서
 - `IOFramebuffer` 하위 클래스: 모드 목록, 모드 전환, 커서, 감마(수용만), 전원 상태
+- 선택 기능(기본 꺼짐): Venus 전송과 게스트 Vulkan — `vvideo_3d=1`일 때만 (§5.9, v1.5)
 - OpenCore 주입 방식 설치·롤백 절차와 보조 스크립트
 - 상태 확인용 사용자 공간 도구(IORegistry 조회)
 - 개발 환경: 빌드, 디버그(KDK, QEMU gdbstub), 로그 수집 절차
 
 ### 4.2 Out-of-Scope
 
-- 3D 가속: virgl(`virtio-vga-gl`의 3D 기능), Venus/Vulkan, Metal·OpenGL 드라이버, `IOAccelerator`. `virtio-vga-gl` 장치 자체는 2D 호환 대상입니다
-- Metal 가속(Sequoia 등 확장형 배경, 투명 효과 포함)은 이번 범위 밖입니다. 2D 드라이버 완료 후 별도 프로젝트로 가능성을 조사합니다 (Q-12 확정)
+- 3D 가속 중 virgl 명령, Metal·OpenGL 드라이버, `IOAccelerator`. Venus/Vulkan은 v1.5에서 선택 기능으로 범위에 들어왔습니다. `virtio-vga-gl` 장치 자체는 2D 호환 대상입니다
+- Metal 가속(Sequoia 등 확장형 배경, 투명 효과 포함)은 이번 범위 밖입니다. 2D 드라이버 완료 후 별도 프로젝트로 가능성을 조사합니다 (Q-12 확정). Venus 결과(M5)를 본 뒤 다시 정합니다
 - 비디오 디코드/인코드 가속 (`virtio-video` 장치 타입과는 무관)
 - Apple Silicon 게스트, Apple Virtualization.framework
 - 호스트(QEMU) 코드 수정. 호스트 쪽은 실행 옵션 변경만 요구합니다 (§8)
@@ -203,13 +205,13 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 | REQ-004 | `probe()`에서 장치 응답(virtio capability, feature, num_scanouts)을 확인하고, 조건을 만족하지 못하면 매칭을 거절해 `IONDRVFramebuffer`가 남게 합니다 | M |
 | REQ-005 | `start()` 중 어느 단계에서 실패해도 할당한 자원을 모두 해제하고 장치를 reset한 뒤 실패를 반환합니다 | M |
 | REQ-006 | `com.apple.iokit.IOGraphicsFamily`, `com.apple.iokit.IOPCIFamily` 등 의존성을 `OSBundleLibraries`에 명시합니다 | M |
-| REQ-007 | `virtio-vga-gl` 장치에서도 2D 드라이버로 동작합니다. `VIRTIO_GPU_F_VIRGL`은 협상하지 않습니다. 호스트 virgl 렌더러가 3D 미협상 게스트의 2D 명령을 처리하는지는 확인하지 못했으므로 Phase 2에서 시험합니다 (Q-13) | S |
+| REQ-007 | `virtio-vga-gl` 장치에서도 2D 드라이버로 동작합니다. `VIRTIO_GPU_F_VIRGL`은 기본값에서 협상하지 않으며, `vvideo_3d=1`이면 REQ-080을 따릅니다(v1.5). 호스트 virgl 렌더러가 3D 미협상 게스트의 2D 명령을 처리하는지는 확인하지 못했으므로 Phase 2에서 시험합니다 (Q-13) | S |
 
 ### 5.2 virtio modern PCI 전송 계층
 
 | ID      | 요구사항                                                                                                  | 우선 |
 | ------- | --------------------------------------------------------------------------------------------------------- | ---- |
-| REQ-010 | PCI vendor capability(`cfg_type` 1~5)를 순회해 common/notify/ISR/device cfg 영역의 BAR·오프셋·길이를 찾습니다. 범위가 BAR 크기를 넘으면 거절합니다 | M |
+| REQ-010 | PCI vendor capability(`cfg_type` 1~5)를 순회해 common/notify/ISR/device cfg 영역의 BAR·오프셋·길이를 찾습니다. 범위가 BAR 크기를 넘으면 거절합니다. `cfg_type` 8(공유 메모리, 64비트)도 찾되, 없어도 2D 초기화는 성공합니다 (v1.5) | M |
 | REQ-011 | 초기화 순서를 사양대로 지킵니다: reset → ACKNOWLEDGE → DRIVER → feature 협상 → FEATURES_OK 재확인 → 큐 설정 → DRIVER_OK | M |
 | REQ-012 | `VIRTIO_F_VERSION_1`을 필수로 협상합니다. 없으면 거절합니다                                                 | M |
 | REQ-013 | split virtqueue를 구현합니다. 디스크립터 테이블·avail·used 링은 `IOBufferMemoryDescriptor` + `IODMACommand`로 DMA 주소를 얻습니다 | M |
@@ -227,10 +229,10 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 | REQ-021 | `RESOURCE_CREATE_2D`, `RESOURCE_ATTACH_BACKING`, `SET_SCANOUT`, `TRANSFER_TO_HOST_2D`, `RESOURCE_FLUSH`, `RESOURCE_DETACH_BACKING`, `RESOURCE_UNREF`를 구현합니다 | M |
 | REQ-022 | 픽셀 형식은 macOS 32bpp(ARGB8888, 바이트 순서 BGRA)에 맞는 `VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM`(또는 A8 변형)을 씁니다. 색이 뒤바뀌지 않음을 화면으로 확인합니다 | M |
 | REQ-023 | 모든 명령의 응답 타입을 확인합니다. `RESP_ERR_*`이면 명령 이름·인자와 함께 로그를 남기고 호출자에게 오류를 돌려줍니다 | M |
-| REQ-024 | 명령 제출은 직렬화하고 응답 대기에 타임아웃을 둡니다. 타임아웃 값은 상수로 정의합니다                       | M |
+| REQ-024 | 명령 제출은 직렬화하고 응답 대기에 타임아웃을 둡니다. 타임아웃 값은 상수로 정의합니다. 3D 명령은 여러 개를 동시에 보낼 수 있고, fence가 붙은 제출에는 장치 reset을 부르는 시간 제한을 두지 않습니다 (v1.5) | M |
 | REQ-025 | `VIRTIO_GPU_F_EDID`를 협상하고 `GET_EDID`로 받은 EDID를 검증(길이, 체크섬)한 뒤 `IODisplay`에 제공합니다. 적용 후 배경 저장소의 디스플레이 키가 `FFFFFFFF-…`가 아닌 고유 UUID가 되는지 확인합니다 (§2.5) | S |
 | REQ-026 | 장치 config의 `events_read`에서 `VIRTIO_GPU_EVENT_DISPLAY`를 받으면 display info를 다시 읽고 모드 목록을 갱신합니다 | S |
-| REQ-027 | `VIRTIO_GPU_F_VIRGL`, `VIRTIO_GPU_F_RESOURCE_BLOB`, `VIRTIO_GPU_F_CONTEXT_INIT` 등 3D/blob 관련 feature는 협상하지 않습니다 | M |
+| REQ-027 | `VIRTIO_GPU_F_VIRGL`, `VIRTIO_GPU_F_RESOURCE_BLOB`, `VIRTIO_GPU_F_CONTEXT_INIT` 등 3D/blob 관련 feature는 협상하지 않습니다. 예외는 `vvideo_3d=1`일 때의 REQ-080뿐입니다 (v1.5) | M |
 
 ### 5.4 프레임버퍼 메모리와 화면 갱신
 
@@ -284,8 +286,22 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 | REQ-071 | 롤백 절차를 문서로 제공합니다: `-vvideooff`, 안전 모드(`-x`)로 부팅 후 kext 삭제·`kmutil` 재생성, Recovery `kmutil trigger-panic-medic`, SIP 원복, 호스트 디스크 스냅샷 복원 | M |
 | REQ-072 | 드라이버를 끄는 boot-arg(예: `-vvideooff`)를 둡니다. 이 값이 있으면 `probe()`에서 거절합니다                  | M |
 | REQ-073 | 개발 중 빠른 반복을 위한 `kmutil load` 방식 절차를 문서화합니다 — Q-01 확정(OpenCore 주입만, SIP 유지)으로 이번 범위에서 제외 | W |
-| REQ-074 | `tools/`에 상태 조회 CLI를 둡니다 (IORegistry 속성 읽기만, user client 없음)                               | C |
+| REQ-074 | `tools/`에 상태 조회 CLI를 둡니다 (IORegistry 속성 읽기만, user client 없음). Venus 인터페이스는 REQ-085로 따로 둡니다 (v1.5) | C |
 | REQ-075 | `scripts/collect-env.sh`로 적용 전/후 환경을 같은 형식으로 수집합니다                                       | M |
+
+### 5.9 Venus 전송과 게스트 Vulkan (선택, 기본 꺼짐, v1.5)
+
+| ID      | 요구사항 | 우선 |
+| ------- | -------- | ---- |
+| REQ-080 | `vvideo_3d=1`이고 VIRGL·RESOURCE_BLOB·CONTEXT_INIT·hostmem이 모두 있을 때만 3D feature를 협상합니다. 하나라도 없으면 2D로 동작합니다 | M |
+| REQ-081 | capset을 읽고 Venus capset이 있을 때만 3D 인터페이스를 공개합니다 | M |
+| REQ-082 | 컨텍스트 생성·해제와 명령 제출을 구현합니다. 3D가 2D 화면 전송을 막지 않도록 큐 자원을 예약합니다 | M |
+| REQ-083 | HOST3D blob의 생성·매핑·해제를 구현합니다. 사용자 매핑을 먼저 해제한 뒤 호스트 매핑을 해제합니다 | M |
+| REQ-084 | 컨텍스트·ring별 fence timeline과 대기를 구현합니다 | M |
+| REQ-085 | 사용자 공간 인터페이스를 제공하고 버전을 조회할 수 있게 합니다 | M |
+| REQ-086 | 프로세스 종료와 장치 reset 때 컨텍스트·resource·매핑을 모두 회수합니다. 2D 화면은 복구합니다 | M |
+| REQ-087 | Mesa Venus를 macOS에서 빌드해 `vulkaninfo`와 오프스크린 렌더링을 실행합니다 | S |
+| REQ-088 | 상태 조회 속성(협상 여부, 컨텍스트·blob 수, 창 사용량, 제출·완료·오류 수)을 공개합니다 | S |
 
 ## 6. 비기능 요구사항
 
@@ -297,13 +313,17 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 | NFR-004 | 성능     | 1920×1080 60 Hz flush에서 게스트 CPU 사용률 증가분을 측정해 기록합니다. 목표: 한 코어의 10% 이하 (측정 후 조정) |
 | NFR-005 | 성능     | 마우스 이동·창 드래그 시 체감 지연이 현재(IONDRV)보다 나쁘지 않습니다. 녹화로 비교합니다              |
 | NFR-006 | 보안     | 호스트가 준 값(응답 길이, `num_scanouts` ≤ 16, EDID 길이 ≤ 1024, 해상도 상한)을 모두 범위 검사합니다 |
-| NFR-007 | 보안     | user client를 만들지 않습니다. 만들어야 하면 entitlement 검사와 입력 검증을 함께 설계합니다         |
+| NFR-007 | 보안     | user client를 만들지 않습니다. 만들어야 하면 entitlement 검사와 입력 검증을 함께 설계합니다. `vvideo_3d=1`일 때만 하나를 만들고 NFR-014를 따릅니다 (v1.5) |
 | NFR-008 | 호환성   | 대상 macOS 15.x, 시험 기준 15.8.3(24H241). macOS 14 이하는 지원하지 않습니다 (Q-05 확정)           |
 | NFR-009 | 호환성   | Lilu/WhateverGreen이 로드된 상태에서 충돌하지 않습니다. WhateverGreen이 이 장치를 건드리는지 확인합니다 |
 | NFR-010 | 유지보수 | 커널 의존 없는 로직(모드 계산, EDID 파싱, 타일 비교, virtqueue 인덱스 계산)은 사용자 공간 단위 테스트로 검증합니다 |
 | NFR-011 | 유지보수 | 매직 넘버를 두지 않습니다. virtio/virtio-gpu 상수는 사양 절 번호를 주석으로 단 헤더에 모읍니다      |
 | NFR-012 | 라이선스 | GPL 코드(Linux virtio-gpu, QEMU)를 복사하지 않습니다. 동작 이해용 참고만 하고 출처를 문서에 남깁니다 |
 | NFR-013 | 관찰성   | 패닉 시 원인을 찾을 수 있도록 `keepsyms=1` 유지, 주요 상태 전이를 로그로 남깁니다                 |
+| NFR-014 | 보안 | 모든 입력과 장치 응답을 검증하고 개수·크기·메모리 상한을 둡니다. root 또는 콘솔 사용자만 쓸 수 있습니다. 다른 컨텍스트의 resource에는 접근할 수 없습니다 |
+| NFR-015 | 호환성 | `vvideo_3d`가 꺼져 있으면 feature 협상과 2D 동작이 0.9.1과 같습니다 |
+| NFR-016 | 안정성 | 24시간 반복 시험에서 패닉 0, 장치 reset 0, 자원 누수 0 |
+| NFR-017 | 라이선스 | Venera·NullMoth 코드를 쓰지 않습니다. 참고한 자료를 문서에 남깁니다 |
 
 ## 7. 기술 제약과 설계 방침
 
@@ -377,12 +397,13 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 
 | ID      | 요구사항                                                                                          |
 | ------- | ------------------------------------------------------------------------------------------------- |
-| HST-001 | 1차 시험 장치는 `-device virtio-vga`. `virtio-vga-gl`(`-display gtk,gl=on` 필요)은 REQ-007 호환 시험에만 씁니다 |
+| HST-001 | 1차 시험 장치는 `-device virtio-vga`. `virtio-vga-gl`(`-display gtk,gl=on` 필요)은 REQ-007 호환 시험에만 씁니다. Venus 시험에도 씁니다 (HST-007, v1.5) |
 | HST-002 | `edid`는 기본값 on (확인). 선호 해상도를 바꾸려면 `xres=`, `yres=`를 지정합니다. 예: `-device virtio-vga,xres=1920,yres=1080`. 드라이버가 완성되기 전에는 이 설정만으로도 GOP 해상도가 바뀌는지 시험해 볼 수 있습니다(§2.6, BAR0 8 MiB 한도) |
 | HST-003 | 다중 모니터를 시험할 때만 `max_outputs=N`                                                         |
 | HST-004 | 동적 해상도(REQ-043)는 창 크기 변경 이벤트를 보내는 디스플레이 백엔드에서만 시험할 수 있습니다. 현재 GTK 백엔드는 이 조건에 해당하는 것으로 보며, 실제 이벤트 전달은 Phase 3에서 확인합니다 |
 | HST-005 | 디버깅용으로 gdbstub(`-s` 또는 `-gdb tcp::1234`)를 켤 수 있어야 합니다                              |
 | HST-006 | 드라이버 설치 전 게스트 디스크 스냅샷을 만듭니다 (qcow2 `snapshot` 또는 파일 복사)                  |
+| HST-007 | Venus 시험에는 `virtio-vga-gl,venus=on,blob=on,hostmem=<크기>`와 virgl 렌더 서버가 필요합니다. 복사본 또는 overlay 디스크로 시험합니다 |
 
 ## 9. 검증과 인수 기준
 
@@ -399,6 +420,10 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 | AC-07  | 드라이버 적용 전/후로 비교해 기록합니다. ① 정적 사진 배경(Sonoma.heic) 정상 표시 유지 ② Sequoia 배경 표시 여부(해결 기대 없음, 기록만) ③ 단색 배경의 16 px 테두리 ④ 메뉴 막대·Dock 투명 효과 ⑤ `MTLCopyAllDevices()` 결과 | G-5 |
 | AC-08  | NFR-001, NFR-002 시험을 통과하고 결과를 기록합니다                                                 | NFR-001, 002      |
 | AC-09  | 디스플레이 잠자기 → 깨우기 → 잠금 화면 → 로그인을 10회 반복해 화면 깨짐·검은 화면·패닉이 없습니다. 각 회차 해상도가 유지됩니다 | REQ-053, NFR-001 |
+| AC-10 | 3D를 끈 상태에서 AC-01~09의 해당 항목이 그대로 통과합니다 | NFR-015 |
+| AC-11 | 컨텍스트와 blob을 1000회 만들고 해제해도 자원이 시작 값으로 돌아옵니다 | REQ-082, 083 |
+| AC-12 | 강제 종료·잘못된 입력·장치 reset 시험에서 패닉이 없고 화면이 유지됩니다 | REQ-086, NFR-014 |
+| AC-13 | macOS 게스트의 `vulkaninfo`가 RADV Venus 장치를 보고하고 compute·렌더링 결과가 기준과 같습니다 | REQ-087 |
 
 ### 9.2 기록
 
@@ -427,6 +452,12 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 | R-07 | 빌드 24H241에 맞는 KDK를 구할 수 없음                                                  | 낮음 | 가까운 빌드 KDK 사용 또는 로그 기반 디버깅                            |
 | R-08 | `system_profiler` VRAM 표시가 `IOFBMemorySize` 외 비공개 속성에 의존                   | 낮음 | REQ-061 조사, 안 되면 `IOFBMemorySize` 기준으로 인수 기준 조정(승인 필요) |
 | R-09 | `pmset`의 시스템 잠자기 값이 `sleep 1`(1분)로 설정돼 있습니다. 지금은 다른 프로세스의 잠자기 방지 요청 때문에 실제로 잠들지 않았을 수 있습니다. 사용자는 잠자기를 쓰지 않는다고 했으므로, 실제로 잠들면 REQ-054 제외 범위에 걸립니다 | 중간 | 사용자가 `sudo pmset -a sleep 0`으로 잠자기를 끄는 것을 권장(사용자 직접 실행). 드라이버는 잠자기 요청에 패닉 없이 응답만 합니다 |
+| R-10 | hostmem BAR를 켜면 OVMF 또는 macOS가 부팅하지 못함 | 높음 | 복사본 디스크, 작은 창부터 시험, 호스트 옵션만 되돌림 |
+| R-11 | user client와 명령 전달로 커널·호스트의 공격 면이 늘어남 | 높음 | 기본 꺼짐, 접근 제한, 입력 검증, 무작위 입력 시험 |
+| R-12 | 명령 계층 변경이 안정화된 2D 경로를 깨뜨림 | 높음 | 별도 브랜치, 슬롯 전환을 3D보다 먼저 단독으로 시험 |
+| R-13 | fence 10 ms 확인 주기로 성능이 낮음 | 중간 | 측정 후 QEMU 버전 변경 여부를 사용자가 결정 |
+| R-14 | 종료 멈춤의 커널 단계 원인이 남아 있을 수 있음 | 중간 | 종료 반복 시험, 시리얼 로그 |
+| R-15 | 열람한 Venera 헤더 때문에 라이선스 논란이 생길 수 있음 | 중간 | 출처 기록, 소스 미열람, 배포 전 확인 |
 
 ## 11. Phase 후보
 
@@ -439,6 +470,8 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 | P4    | 커서·전원·최적화         | 하드웨어 커서, 감마, 잠자기, 변경 감지 flush                              | REQ-033, 050~054          |
 | P5    | 안정화와 문서            | NFR 시험, 배경화면 비교(AC-07), 설치 문서 정리, 도구                      | REQ-074, NFR 전체         |
 | P6    | 확장(선택)               | 다중 모니터, 동적 리사이즈 자동 전환                                      | REQ-043, 046              |
+| P7    | Venus 커널 전송(선택)    | 명령 슬롯, 공유 메모리, 컨텍스트, blob, fence, user client               | REQ-080~086, 088, NFR-014~017 |
+| P8    | 게스트 Vulkan(선택)      | Mesa Venus macOS 빌드, 렌더러 백엔드, 시험                               | REQ-087, NFR-016          |
 
 ## 12. Open Questions
 
@@ -457,8 +490,12 @@ BAR 해석은 ioreg `assigned-addresses` 인코딩을 읽은 것입니다. 각 B
 | Q-09 | 확정 | 검증 기록 방식                                                                          | A) 시스템 설정 조작을 `screencapture -v`로 녹화 + 자막 B) 스크린샷만                            | A. 전역 규칙(스크린샷·동영상·자막)을 드라이버 프로젝트에 맞게 적용 |
 | Q-10 | 확정 | 라이선스                                                                                 | A) MIT B) BSD-2-Clause C) Apache-2.0 D) 미정(비공개)                                            | A(MIT)로 확정. 권장안이 "A 또는 B"였으므로 선택지 순서상 앞인 A를 택했습니다. GPL 코드를 쓰지 않으므로 허용적 라이선스를 쓸 수 있습니다 |
 | Q-11 | 답변 | 사진 배경에서도 같은 현상인가? | A) 사진 배경으로 잠시 바꿔 캡처 B) 단색 기준만 사용 | A로 시험 완료. 정적 사진(Sonoma.heic)은 정상, 사용자가 고른 배경은 Sequoia(Metal 확장형)로 Cyan 대체 (§2.5.2) |
-| Q-12 | 확정 | Sequoia 배경·투명 효과를 위해 Metal 가속을 목표에 넣을까? | A) 이번 범위 밖 유지(2D 드라이버 먼저) B) 2D 완료 후 별도 프로젝트로 가능성 조사 C) 호스트 GPU 패스스루 등 드라이버 밖의 방법 검토 D) `virtio-vga-gl` + virgl 위에 Metal 드라이버 개발 | **확정: A + B.** D는 macOS용 virgl 3D 드라이버가 없어 Metal 드라이버를 새로 만들어야 하고(§8.1.2), 비공개 인터페이스라 가능성 자체가 불확실합니다 |
+| Q-12 | 확정 | Sequoia 배경·투명 효과를 위해 Metal 가속을 목표에 넣을까? | A) 이번 범위 밖 유지(2D 드라이버 먼저) B) 2D 완료 후 별도 프로젝트로 가능성 조사 C) 호스트 GPU 패스스루 등 드라이버 밖의 방법 검토 D) `virtio-vga-gl` + virgl 위에 Metal 드라이버 개발 | **확정: A + B.** D는 macOS용 virgl 3D 드라이버가 없어 Metal 드라이버를 새로 만들어야 하고(§8.1.2), 비공개 인터페이스라 가능성 자체가 불확실합니다. 2026-11-30 추가: B의 조사 결과로 Venus 전송과 게스트 Vulkan을 진행합니다(Q-14). Metal 여부는 M5 뒤에 다시 정합니다 |
 | Q-13 | 확정 | 1차 개발·시험 장치를 무엇으로 할까? | A) `virtio-vga` 1차, `virtio-vga-gl`은 호환 시험(REQ-007) B) `virtio-vga-gl` 1차 C) `virtio-vga`만 | **확정: A.** 지금 VM 설정 그대로 개발할 수 있고, 2D 드라이버는 gl 변형의 3D 기능을 쓰지 않습니다 |
+| Q-14 | 확정 | Venus/Vulkan을 선택 기능으로 범위에 넣을까? | A) VENUS-REQUIREMENT-CHANGES §1~3 승인 B) 커널 전송(M4)까지만 C) 보류 | 2026-11-30 확정(사용자 승인 "권장안 승인"): A. 다만 WI-7.001 결과에 따라 중단 |
+| Q-15 | 확정 | 사용자 공간 접근 범위는? | A) root 또는 콘솔 사용자 B) root만 C) 모든 사용자 | 2026-11-30 확정(사용자 승인 "권장안 승인"): A. 일반 Vulkan 프로그램을 쓸 수 있고 범위가 좁습니다 |
+| Q-16 | 확정 | Mesa 패치를 어디에 둘까? | A) 이 저장소의 별도 폴더(MIT 패치만) B) 별도 저장소 | 2026-11-30 확정(사용자 승인 "권장안 승인"): A |
+| Q-17 | 확정 | 시험 디스크는? | A) qcow2 overlay B) 전체 복사본 C) 원본 | 2026-11-30 확정(사용자 승인 "권장안 승인"): A. 원본을 보존하고 공간을 적게 씁니다. 다만 overlay를 쓰는 동안 원본 VM을 켜면 안 되므로, 원본도 계속 쓰신다면 B입니다 |
 
 ## 13. 참고 자료
 

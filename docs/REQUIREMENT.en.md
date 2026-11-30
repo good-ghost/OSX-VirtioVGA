@@ -7,7 +7,7 @@ English | [한국어](REQUIREMENT.md)
 | Item      | Content                                                      |
 | --------- | ------------------------------------------------------------ |
 | Document  | `docs/REQUIREMENT.md`                                        |
-| Version   | 1.4                                                          |
+| Version   | 1.5                                                          |
 | Created   | 2026-11-23                                                   |
 | Status    | Final — all Open Questions answered. Later changes are recorded in the change history |
 | Target    | virtio-gpu 2D framebuffer driver (kext) for macOS guests on OSX-KVM |
@@ -30,6 +30,7 @@ English | [한국어](REQUIREMENT.md)
 | 1.2  | 2026-11-24 | ENHANCE | Q-01 change finalized after a successful test: SIP 0x201 + `/Library/Extensions` (auxiliary kernel collection) + `kmutil load -z`. Changed the REQ-070·071 install and rollback paths to this method |
 | 1.3  | 2026-11-25 | ENHANCE | **NFR-003 changed** (user approval "Change to reboot"): `kmutil unload` while the display is in use leaves the VM stopped in a panic state (WI-5.003). Replaced "unload then reload" with "replace by rebooting" |
 | 1.4  | 2026-11-25 | ENHANCE | **REQ-062 changed** (user approval: "change the requirement wording and use the card name 'Virtio GPU'" (요구사항 문구 변경하고, 카드이름 'Virtio GPU' 사용)): `SPDisplaysReporter` contains only the string "No Kext Loaded" as a value of "Kernel Extension Info", and appears to show that line only when the framebuffer is IONDRV, so the driver name cannot be displayed. Changed to "No Kext Loaded" disappearing and the GPU name being shown |
+| 1.5  | 2026-11-30 | ENHANCE | **Venus/Vulkan added as an optional feature** (user approval: "approve the recommended options" (권장안 승인), Q-14 to 17 all A): supplemented §4.1·4.2, REQ-007·010·024·027·074, NFR-007, HST-001 and Q-12; added REQ-080 to 088, NFR-014 to 017, HST-007, AC-10 to 13, R-10 to 15, P7·P8 and Q-14 to 17. The default behavior (`vvideo_3d` off) and SIP 0x201 do not change. The design is in VENUS-DESIGN.en.md |
 
 ### 1.2 Terms
 
@@ -175,14 +176,15 @@ Separately from driver development, raising the GOP resolution with OpenCore `UE
 - virtio 1.x modern PCI transport layer (own implementation on the guest side)
 - virtio-gpu **2D** command set, EDID, hardware cursor
 - `IOFramebuffer` subclass: mode list, mode switching, cursor, gamma (accept only), power state
+- Optional feature (off by default): Venus transport and guest Vulkan — only with `vvideo_3d=1` (§5.9, v1.5)
 - OpenCore injection-based install and rollback procedures and helper scripts
 - User-space tool for status checks (IORegistry queries)
 - Development environment: build, debugging (KDK, QEMU gdbstub), log collection procedures
 
 ### 4.2 Out-of-Scope
 
-- 3D acceleration: virgl (the 3D features of `virtio-vga-gl`), Venus/Vulkan, Metal·OpenGL drivers, `IOAccelerator`. The `virtio-vga-gl` device itself is a 2D compatibility target
-- Metal acceleration (including extension-type wallpapers such as Sequoia and transparency effects) is outside this scope. After the 2D driver is complete, its feasibility is investigated as a separate project (Q-12 finalized)
+- Of 3D acceleration: virgl commands, Metal·OpenGL drivers, `IOAccelerator`. Venus/Vulkan came into scope as an optional feature in v1.5. The `virtio-vga-gl` device itself is a 2D compatibility target
+- Metal acceleration (including extension-type wallpapers such as Sequoia and transparency effects) is outside this scope. After the 2D driver is complete, its feasibility is investigated as a separate project (Q-12 finalized). Decided again after the Venus result (M5)
 - Video decode/encode acceleration (unrelated to the `virtio-video` device type)
 - Apple Silicon guests, Apple Virtualization.framework
 - Modifying host (QEMU) code. On the host side, only changes to launch options are required (§8)
@@ -203,13 +205,13 @@ Priorities use MoSCoW (M=Must, S=Should, C=Could, W=Won't this time).
 | REQ-004 | In `probe()`, check the device responses (virtio capability, feature, num_scanouts), and if the conditions are not met, reject the match so that `IONDRVFramebuffer` remains | M |
 | REQ-005 | If any step of `start()` fails, release all allocated resources, reset the device, and return failure | M |
 | REQ-006 | Declare dependencies such as `com.apple.iokit.IOGraphicsFamily` and `com.apple.iokit.IOPCIFamily` in `OSBundleLibraries` | M |
-| REQ-007 | Work as a 2D driver on the `virtio-vga-gl` device as well. Do not negotiate `VIRTIO_GPU_F_VIRGL`. Whether the host virgl renderer processes 2D commands from a guest that has not negotiated 3D was not confirmed, so this is tested in Phase 2 (Q-13) | S |
+| REQ-007 | Work as a 2D driver on the `virtio-vga-gl` device as well. Do not negotiate `VIRTIO_GPU_F_VIRGL` by default; with `vvideo_3d=1`, REQ-080 applies (v1.5). Whether the host virgl renderer processes 2D commands from a guest that has not negotiated 3D was not confirmed, so this is tested in Phase 2 (Q-13) | S |
 
 ### 5.2 virtio modern PCI transport layer
 
 | ID      | Requirement                                                                                               | Priority |
 | ------- | --------------------------------------------------------------------------------------------------------- | ---- |
-| REQ-010 | Walk the PCI vendor capabilities (`cfg_type` 1–5) to find the BAR, offset, and length of the common/notify/ISR/device cfg regions. Reject if a range exceeds the BAR size | M |
+| REQ-010 | Walk the PCI vendor capabilities (`cfg_type` 1–5) to find the BAR, offset, and length of the common/notify/ISR/device cfg regions. Reject if a range exceeds the BAR size. Also find `cfg_type` 8 (shared memory, 64-bit); 2D initialization succeeds without it (v1.5) | M |
 | REQ-011 | Follow the initialization order in the specification: reset → ACKNOWLEDGE → DRIVER → feature negotiation → re-check FEATURES_OK → queue setup → DRIVER_OK | M |
 | REQ-012 | Negotiate `VIRTIO_F_VERSION_1` as mandatory. Reject if it is absent                                     | M |
 | REQ-013 | Implement split virtqueues. The descriptor table, avail ring, and used ring get DMA addresses through `IOBufferMemoryDescriptor` + `IODMACommand` | M |
@@ -227,10 +229,10 @@ Priorities use MoSCoW (M=Must, S=Should, C=Could, W=Won't this time).
 | REQ-021 | Implement `RESOURCE_CREATE_2D`, `RESOURCE_ATTACH_BACKING`, `SET_SCANOUT`, `TRANSFER_TO_HOST_2D`, `RESOURCE_FLUSH`, `RESOURCE_DETACH_BACKING`, `RESOURCE_UNREF` | M |
 | REQ-022 | For the pixel format, use `VIRTIO_GPU_FORMAT_B8G8R8X8_UNORM` (or the A8 variant), which matches macOS 32bpp (ARGB8888, byte order BGRA). Confirm on screen that colors are not swapped | M |
 | REQ-023 | Check the response type of every command. On `RESP_ERR_*`, log it with the command name and arguments and return an error to the caller | M |
-| REQ-024 | Serialize command submission and put a timeout on waiting for responses. Define the timeout value as a constant | M |
+| REQ-024 | Serialize command submission and put a timeout on waiting for responses. Define the timeout value as a constant. Several 3D commands may be in flight, and fenced submissions have no time limit that resets the device (v1.5) | M |
 | REQ-025 | Negotiate `VIRTIO_GPU_F_EDID`, validate the EDID received with `GET_EDID` (length, checksum), and provide it to `IODisplay`. After applying, check whether the display key in the wallpaper store becomes a unique UUID rather than `FFFFFFFF-…` (§2.5) | S |
 | REQ-026 | When `VIRTIO_GPU_EVENT_DISPLAY` is received in the device config `events_read`, re-read the display info and update the mode list | S |
-| REQ-027 | Do not negotiate 3D/blob-related features such as `VIRTIO_GPU_F_VIRGL`, `VIRTIO_GPU_F_RESOURCE_BLOB`, `VIRTIO_GPU_F_CONTEXT_INIT` | M |
+| REQ-027 | Do not negotiate 3D/blob-related features such as `VIRTIO_GPU_F_VIRGL`, `VIRTIO_GPU_F_RESOURCE_BLOB`, `VIRTIO_GPU_F_CONTEXT_INIT`. The only exception is REQ-080 with `vvideo_3d=1` (v1.5) | M |
 
 ### 5.4 Framebuffer memory and screen updates
 
@@ -284,8 +286,22 @@ Priorities use MoSCoW (M=Must, S=Should, C=Could, W=Won't this time).
 | REQ-071 | Provide the rollback procedure as a document: `-vvideooff`, boot into safe mode (`-x`) then delete the kext and rebuild with `kmutil`, Recovery `kmutil trigger-panic-medic`, restore SIP, restore the host disk snapshot | M |
 | REQ-072 | Provide a boot-arg that disables the driver (e.g. `-vvideooff`). If this value is present, reject in `probe()` | M |
 | REQ-073 | Document a `kmutil load`-based procedure for fast iteration during development — excluded from this scope because Q-01 was finalized (OpenCore injection only, SIP kept) | W |
-| REQ-074 | Provide a status query CLI in `tools/` (reads IORegistry properties only, no user client)                 | C |
+| REQ-074 | Provide a status query CLI in `tools/` (reads IORegistry properties only, no user client). The Venus interface is separate, under REQ-085 (v1.5) | C |
 | REQ-075 | Collect the environment before and after applying the driver in the same format with `scripts/collect-env.sh` | M |
+
+### 5.9 Venus transport and guest Vulkan (optional, off by default, v1.5)
+
+| ID      | Requirement | Priority |
+| ------- | ----------- | -------- |
+| REQ-080 | 3D features are negotiated only when `vvideo_3d=1` and VIRGL, RESOURCE_BLOB, CONTEXT_INIT and hostmem are all present. If any is missing, the driver works in 2D | M |
+| REQ-081 | Capsets are read, and the 3D interface is published only when there is a Venus capset | M |
+| REQ-082 | Context creation and destruction and command submission are implemented. Queue resources are reserved so that 3D does not block the 2D screen transfer | M |
+| REQ-083 | Creation, mapping and release of HOST3D blobs are implemented. User mappings are removed before host mappings | M |
+| REQ-084 | Fence timelines and waits per context and ring are implemented | M |
+| REQ-085 | A user-space interface is provided and its version can be queried | M |
+| REQ-086 | Contexts, resources and mappings are all reclaimed on process exit and device reset. The 2D screen is restored | M |
+| REQ-087 | Mesa Venus is built on macOS and runs `vulkaninfo` and offscreen rendering | S |
+| REQ-088 | Status properties are published (negotiated or not, context and blob counts, window usage, submission, completion and error counts) | S |
 
 ## 6. Non-functional requirements
 
@@ -297,13 +313,17 @@ Priorities use MoSCoW (M=Must, S=Should, C=Could, W=Won't this time).
 | NFR-004 | Performance | Measure and record the increase in guest CPU usage with 1920×1080 60 Hz flushing. Target: 10% or less of one core (adjusted after measurement) |
 | NFR-005 | Performance | Perceived latency when moving the mouse or dragging windows is no worse than now (IONDRV). Compared by recording |
 | NFR-006 | Security | Range-check every value given by the host (response length, `num_scanouts` ≤ 16, EDID length ≤ 1024, resolution upper limit) |
-| NFR-007 | Security | Do not create a user client. If one must be created, design entitlement checks and input validation together with it |
+| NFR-007 | Security | Do not create a user client. If one must be created, design entitlement checks and input validation together with it. One is created only with `vvideo_3d=1`, following NFR-014 (v1.5) |
 | NFR-008 | Compatibility | Target macOS 15.x, test baseline 15.8.3 (24H241). macOS 14 and earlier are not supported (Q-05 finalized) |
 | NFR-009 | Compatibility | No conflict while Lilu/WhateverGreen are loaded. Check whether WhateverGreen touches this device |
 | NFR-010 | Maintainability | Logic without kernel dependencies (mode calculation, EDID parsing, tile comparison, virtqueue index calculation) is verified with user-space unit tests |
 | NFR-011 | Maintainability | No magic numbers. virtio/virtio-gpu constants are collected in headers with the specification section numbers as comments |
 | NFR-012 | License | Do not copy GPL code (Linux virtio-gpu, QEMU). Use it only as a reference for understanding behavior and record the sources in the documents |
 | NFR-013 | Observability | Keep `keepsyms=1` so the cause can be found on a panic, and log the main state transitions |
+| NFR-014 | Security | All input and device responses are validated, with limits on counts, sizes and memory. Only root or the console user can use it. Resources of other contexts cannot be accessed |
+| NFR-015 | Compatibility | With `vvideo_3d` off, feature negotiation and 2D behavior are the same as 0.9.1 |
+| NFR-016 | Stability | 0 panics, 0 device resets and 0 resource leaks in a 24-hour repeated test |
+| NFR-017 | License | Venera and NullMoth code is not used. Materials consulted are recorded in the documents |
 
 ## 7. Technical constraints and design policy
 
@@ -377,12 +397,13 @@ Interpretation: "login screen after some time" appears to be the behavior where 
 
 | ID      | Requirement                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------- |
-| HST-001 | The primary test device is `-device virtio-vga`. `virtio-vga-gl` (requires `-display gtk,gl=on`) is used only for the REQ-007 compatibility test |
+| HST-001 | The primary test device is `-device virtio-vga`. `virtio-vga-gl` (requires `-display gtk,gl=on`) is used only for the REQ-007 compatibility test. It is also used for Venus tests (HST-007, v1.5) |
 | HST-002 | `edid` defaults to on (confirmed). To change the preferred resolution, specify `xres=` and `yres=`. Example: `-device virtio-vga,xres=1920,yres=1080`. Before the driver is complete, you can test whether this setting alone changes the GOP resolution (§2.6, BAR0 8 MiB limit) |
 | HST-003 | `max_outputs=N` only when testing multiple monitors                                               |
 | HST-004 | Dynamic resolution (REQ-043) can be tested only with a display backend that sends window resize events. The current GTK backend is considered to meet this condition; actual event delivery is checked in Phase 3 |
 | HST-005 | gdbstub (`-s` or `-gdb tcp::1234`) must be available for debugging                                |
 | HST-006 | Create a guest disk snapshot before installing the driver (qcow2 `snapshot` or a file copy)       |
+| HST-007 | Venus tests need `virtio-vga-gl,venus=on,blob=on,hostmem=<size>` and the virgl render server. Tests use a copied or overlay disk |
 
 ## 9. Verification and acceptance criteria
 
@@ -399,6 +420,10 @@ Interpretation: "login screen after some time" appears to be the behavior where 
 | AC-07  | Compare and record before/after applying the driver: ① static photo wallpaper (Sonoma.heic) still displays correctly ② whether the Sequoia wallpaper is displayed (no fix expected, record only) ③ the 16 px border of solid-color wallpapers ④ menu bar and Dock transparency effects ⑤ the result of `MTLCopyAllDevices()` | G-5 |
 | AC-08  | Pass the NFR-001 and NFR-002 tests and record the results                                         | NFR-001, 002      |
 | AC-09  | Repeat display sleep → wake → lock screen → login 10 times with no screen corruption, black screen, or panic. The resolution is kept in every round | REQ-053, NFR-001 |
+| AC-10 | With 3D off, the applicable items of AC-01 to 09 still pass | NFR-015 |
+| AC-11 | After creating and destroying contexts and blobs 1000 times, resources return to their starting values | REQ-082, 083 |
+| AC-12 | No panic and the screen is kept in kill, bad input and device reset tests | REQ-086, NFR-014 |
+| AC-13 | `vulkaninfo` in the macOS guest reports a RADV Venus device, and compute and rendering results match the reference | REQ-087 |
 
 ### 9.2 Records
 
@@ -427,6 +452,12 @@ Interpretation: "login screen after some time" appears to be the behavior where 
 | R-07 | A KDK matching build 24H241 cannot be obtained                                         | Low | Use a KDK for a nearby build, or log-based debugging                  |
 | R-08 | The `system_profiler` VRAM display depends on private properties other than `IOFBMemorySize` | Low | Investigate under REQ-061; if not possible, adjust the acceptance criterion to be based on `IOFBMemorySize` (approval required) |
 | R-09 | The `pmset` system sleep value is set to `sleep 1` (1 minute). The system may not have actually slept so far because of sleep-prevention requests from other processes. The user said sleep is not used, so if it actually sleeps, it falls into the excluded scope of REQ-054 | Medium | Recommend that the user turn off sleep with `sudo pmset -a sleep 0` (run by the user). The driver only responds to sleep requests without panicking |
+| R-10 | OVMF or macOS does not boot with the hostmem BAR | High | Copied disk, start with a small window, revert only the host option |
+| R-11 | The user client and command forwarding enlarge the kernel and host attack surface | High | Off by default, access limits, input validation, random input tests |
+| R-12 | Changing the command layer breaks the stabilized 2D path | High | Separate branch; test the slot conversion alone before 3D |
+| R-13 | Low performance from the 10 ms fence check | Medium | The user decides on a QEMU version change after measurement |
+| R-14 | A kernel-stage cause of shutdown hangs may remain | Medium | Repeated shutdown test, serial log |
+| R-15 | License dispute because Venera headers were read | Medium | Record sources, do not read the source, check before distribution |
 
 ## 11. Phase candidates
 
@@ -439,6 +470,8 @@ Interpretation: "login screen after some time" appears to be the behavior where 
 | P4    | Cursor, power, optimization | Hardware cursor, gamma, sleep, change-detection flush                  | REQ-033, 050~054          |
 | P5    | Stabilization and documentation | NFR tests, wallpaper comparison (AC-07), install document cleanup, tools | REQ-074, all NFRs      |
 | P6    | Extensions (optional)    | Multiple monitors, automatic switching on dynamic resize                  | REQ-043, 046              |
+| P7    | Venus kernel transport (optional) | Command slots, shared memory, contexts, blobs, fences, user client | REQ-080 to 086, 088, NFR-014 to 017 |
+| P8    | Guest Vulkan (optional)  | Mesa Venus macOS build, renderer backend, tests                           | REQ-087, NFR-016          |
 
 ## 12. Open Questions
 
@@ -457,8 +490,12 @@ Answer format example: `Q-01: A`, `Q-03: recommended` (`Q-03: 권장안`). Per t
 | Q-09 | Final | Verification recording method                                                            | A) record System Settings operations with `screencapture -v` + subtitles B) screenshots only   | A. Apply the global rule (screenshots, video, subtitles) in a way suited to a driver project |
 | Q-10 | Final | License                                                                                  | A) MIT B) BSD-2-Clause C) Apache-2.0 D) undecided (private)                                     | Finalized as A (MIT). The recommendation was "A or B", so A, which comes first in the option order, was chosen. No GPL code is used, so a permissive license can be used |
 | Q-11 | Answered | Does the same symptom occur with a photo wallpaper? | A) briefly switch to a photo wallpaper and capture B) use only the solid-color baseline | Tested with A. A static photo (Sonoma.heic) is fine; the wallpaper the user chose was Sequoia (Metal extension type), replaced with Cyan (§2.5.2) |
-| Q-12 | Final | Should Metal acceleration be added to the goals for the Sequoia wallpaper and transparency effects? | A) keep it out of this scope (2D driver first) B) investigate feasibility as a separate project after 2D is complete C) consider methods outside the driver, such as host GPU passthrough D) develop a Metal driver on top of `virtio-vga-gl` + virgl | **Final: A + B.** D would require building a new Metal driver because there is no virgl 3D driver for macOS (§8.1.2), and with private interfaces, even its feasibility is uncertain |
+| Q-12 | Final | Should Metal acceleration be added to the goals for the Sequoia wallpaper and transparency effects? | A) keep it out of this scope (2D driver first) B) investigate feasibility as a separate project after 2D is complete C) consider methods outside the driver, such as host GPU passthrough D) develop a Metal driver on top of `virtio-vga-gl` + virgl | **Final: A + B.** D would require building a new Metal driver because there is no virgl 3D driver for macOS (§8.1.2), and with private interfaces, even its feasibility is uncertain. Added 2026-11-30: following the study in B, Venus transport and guest Vulkan proceed (Q-14). Metal is decided again after M5 |
 | Q-13 | Final | What should be the primary development and test device? | A) `virtio-vga` primary, `virtio-vga-gl` for compatibility testing (REQ-007) B) `virtio-vga-gl` primary C) `virtio-vga` only | **Final: A.** Development can proceed with the current VM configuration as-is, and the 2D driver does not use the 3D features of the gl variant |
+| Q-14 | Final | Bring Venus/Vulkan into scope as an optional feature? | A) Approve VENUS-REQUIREMENT-CHANGES §1 to 3 B) Kernel transport (M4) only C) Hold | Final 2026-11-30 (user approval: "approve the recommended options" (권장안 승인)): A, stopping depending on the WI-7.001 result |
+| Q-15 | Final | Who may access it from user space? | A) root or the console user B) root only C) all users | Final 2026-11-30 (user approval: "approve the recommended options" (권장안 승인)): A. Ordinary Vulkan programs work and the range is narrow |
+| Q-16 | Final | Where do the Mesa patches go? | A) A separate folder in this repository (MIT patches only) B) A separate repository | Final 2026-11-30 (user approval: "approve the recommended options" (권장안 승인)): A |
+| Q-17 | Final | Test disk? | A) qcow2 overlay B) Full copy C) Original | Final 2026-11-30 (user approval: "approve the recommended options" (권장안 승인)): A. It preserves the original and uses little space. The original VM must not be started while the overlay is in use, so choose B if the original stays in use |
 
 ## 13. References
 

@@ -54,8 +54,9 @@ This produces `build/VirtioVGA.kext`, `build/VirtioVGANdrvBlocker.kext`, and `bu
 | [docs/NEW-VM-INSTALL.en.md](docs/NEW-VM-INSTALL.en.md) | Installing on a new VM with the pkg |
 | [docs/INSTALL.en.md](docs/INSTALL.en.md) | Development install/replace, settings, rollback, known limitations |
 | [docs/DEBUGGING.en.md](docs/DEBUGGING.en.md) | Status queries, logs, panic analysis |
-| [docs/REQUIREMENT.en.md](docs/REQUIREMENT.en.md) | Requirements (v1.4) |
+| [docs/REQUIREMENT.en.md](docs/REQUIREMENT.en.md) | Requirements (v1.5) |
 | [docs/PROJECT-PLAN.en.md](docs/PROJECT-PLAN.en.md) | Project plan and progress |
+| [docs/VENUS-DESIGN.en.md](docs/VENUS-DESIGN.en.md) | Venus transport design (optional feature, not implemented yet) |
 | [docs/ACCEPTANCE.en.md](docs/ACCEPTANCE.en.md) | Final acceptance criteria check results |
 
 The documents directly under `docs/` have English versions (`*.en.md`) in the same folder.

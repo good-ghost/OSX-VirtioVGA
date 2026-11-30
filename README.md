@@ -54,8 +54,9 @@ packaging/build-pkg.sh
 | [docs/NEW-VM-INSTALL.md](docs/NEW-VM-INSTALL.md) | 새 VM에 pkg로 설치하기 |
 | [docs/INSTALL.md](docs/INSTALL.md) | 개발용 설치·교체, 설정, 롤백, 알려진 제약 |
 | [docs/DEBUGGING.md](docs/DEBUGGING.md) | 상태 조회, 로그, 패닉 분석 |
-| [docs/REQUIREMENT.md](docs/REQUIREMENT.md) | 요구사항 (v1.4) |
+| [docs/REQUIREMENT.md](docs/REQUIREMENT.md) | 요구사항 (v1.5) |
 | [docs/PROJECT-PLAN.md](docs/PROJECT-PLAN.md) | 프로젝트 계획과 진행 상태 |
+| [docs/VENUS-DESIGN.md](docs/VENUS-DESIGN.md) | Venus 전송 설계 (선택 기능, 구현 전) |
 | [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) | 인수 기준 최종 점검 결과 |
 
 `docs/` 바로 아래 문서에는 영어판(`*.en.md`)이 같은 폴더에 있습니다.

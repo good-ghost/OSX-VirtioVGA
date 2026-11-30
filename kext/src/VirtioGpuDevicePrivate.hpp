@@ -13,7 +13,9 @@ inline constexpr size_t kSummaryBytes = 128;
 
 // 명령 응답 대기 한도 (REQ-024). QEMU는 수 ms 안에 응답하므로 넉넉히 잡는다.
 inline constexpr uint32_t kCommandTimeoutMs = 1000;
-// 명령 버퍼: 앞쪽에 요청, kResponseOffset부터 응답. 가장 큰 응답(RespEdid, 1056바이트)도 들어간다.
+// 동시에 보내는 2D 명령 수 (REQ-024: 하나씩). 명령 버퍼는 슬롯마다 하나다 (WI-7.002).
+inline constexpr uint32_t kDisplaySlotCount = 1;
+// 슬롯의 명령 버퍼: 앞쪽에 요청, kResponseOffset부터 응답. 가장 큰 응답(RespEdid, 1056바이트)도 들어간다.
 inline constexpr uint32_t kCommandBufferBytes = PAGE_SIZE;
 inline constexpr uint32_t kResponseOffset = 1024;
 inline constexpr uint32_t kMaxRequestBytes = kResponseOffset;

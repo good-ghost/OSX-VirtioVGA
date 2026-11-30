@@ -4,7 +4,7 @@
 // 초기화 순서 (§3.1.1): reset → ACKNOWLEDGE → DRIVER → feature 협상 → FEATURES_OK 확인(WI-1.003)
 // → 인터럽트 준비(WI-1.005) → controlq·cursorq 등록(WI-1.004) → DRIVER_OK → GET_DISPLAY_INFO 1회(WI-1.007).
 //
-// 명령 (WI-1.007, REQ-023, REQ-024): controlq에 한 번에 하나만 보낸다. IOCommandGate 안에서 요청을 링에 올리고
+// 명령 (WI-1.007, WI-7.002, REQ-023, REQ-024): 2D 명령은 controlq에 한 번에 하나만 보낸다(화면 슬롯 1개). IOCommandGate 안에서 요청을 링에 올리고
 // notify한 뒤 commandSleep으로 완료를 기다린다(타임아웃 상수). 완료는 인터럽트·Poll 처리기가 같은 워크루프에서
 // used 링을 회수하며 commandWakeup으로 알린다. 응답은 길이·type을 검사한 뒤에만 쓴다.
 //
@@ -30,6 +30,7 @@
 
 #include <kern/thread_call.h>
 
+#include "vv/CommandSlots.hpp"
 #include "vv/Cursor.hpp"
 #include "vv/DeviceHealth.hpp"
 #include "vv/DirtyTiles.hpp"
@@ -95,6 +96,7 @@ public:
 
 private:
     static constexpr unsigned kQueueCount = 2;
+    static constexpr uint32_t kCommandSlotCapacity = 1;
 
     bool bringUpDevice(const char **failureReason);
     void recoverDevice(const char *reason);
@@ -134,6 +136,8 @@ private:
     void publishCursor();
     void releaseCursor();
 
+    // 장치 reset 뒤 기다리던 명령을 모두 버리고 깨운다. 게이트(워크루프) 안에서 부른다.
+    void abortCommands();
     // 명령 하나를 보내고 완료를 기다린다. 응답을 response에 복사하고 장치가 쓴 길이를 written에 남긴다.
     IOReturn submitCommand(const void *request, uint32_t requestBytes, void *response, uint32_t responseBytes,
                            uint32_t *written);
@@ -223,10 +227,11 @@ private:
 
     IOCommandGate *mGate = nullptr;
     VVDmaBuffer *mCommandBuffer = nullptr;  // 요청·응답을 담는 장치 공유 메모리
-    bool mCommandInFlight = false;
-    bool mCommandDone = false;
-    uint16_t mCommandHead = 0;
-    uint32_t mCommandWritten = 0;
+    // controlq 명령 슬롯 (WI-7.002). 지금은 화면 몫 하나만 쓴다 (2D 명령은 하나씩, REQ-024).
+    vv::virtio::CommandSlots<kCommandSlotCapacity> mSlots;
+    // commandSleep/Wakeup의 이벤트 주소로만 쓴다. 값은 의미가 없다.
+    uint8_t mSlotEvents[kCommandSlotCapacity] = {};  // 슬롯 하나의 완료·버려짐
+    uint8_t mSlotFreed = 0;                          // 슬롯이 비었음
     uint32_t mCommandsSent = 0;
     uint32_t mCommandTimeouts = 0;
     uint32_t mCommandErrors = 0;

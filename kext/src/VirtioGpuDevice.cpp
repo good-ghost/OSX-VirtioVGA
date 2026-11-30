@@ -160,8 +160,8 @@ bool VirtioGpuDevice::start(IOService *provider)
     }
     mIrqMode = irqModeFromBootArgs();
     mGate = IOCommandGate::commandGate(this);
-    mCommandBuffer = VVDmaBuffer::withLength(kCommandBufferBytes);
-    if (mGate == nullptr || mWorkLoop->addEventSource(mGate) != kIOReturnSuccess || mCommandBuffer == nullptr) {
+    mCommandBuffer = VVDmaBuffer::withLength(kCommandBufferBytes * kDisplaySlotCount);
+    if (!mSlots.configure(kDisplaySlotCount, 0) || mGate == nullptr || mWorkLoop->addEventSource(mGate) != kIOReturnSuccess || mCommandBuffer == nullptr) {
         failDevice("command-setup");
         return true;
     }
@@ -300,11 +300,7 @@ void VirtioGpuDevice::recoverDevice(const char *reason)
 
     // 장치가 큐 메모리를 더 쓰지 않도록 먼저 reset하고, 걸려 있던 명령은 버린다.
     mTransport->reset();
-    if (mCommandInFlight) {
-        mCommandInFlight = false;
-        mCommandDone = true;
-        mGate->commandWakeup(&mCommandDone);
-    }
+    abortCommands();
     releaseQueues();
 
     const char *failure = nullptr;
@@ -329,11 +325,7 @@ void VirtioGpuDevice::giveUpDevice(const char *reason)
         mTransport->addStatus(v::status::kFailed);
         mTransport->reset();
     }
-    if (mCommandInFlight) {
-        mCommandInFlight = false;
-        mCommandDone = true;
-        mGate->commandWakeup(&mCommandDone);
-    }
+    abortCommands();
     releaseQueues();
     vv::publishLog(this);
 }
@@ -532,10 +524,16 @@ void VirtioGpuDevice::handleQueueEvent(unsigned queue)
             return;
         }
         ++mCompletions[queue];
-        if (queue == v::gpu::kControlQueue && mCommandInFlight && completion.head == mCommandHead) {
-            mCommandWritten = completion.written;
-            mCommandDone = true;
-            mGate->commandWakeup(&mCommandDone);
+        if (queue == v::gpu::kControlQueue) {
+            const uint32_t slot = mSlots.complete(completion.head, completion.written);
+            if (slot == v::kNoSlot) {
+                // 보내지 않은 명령을 끝냈다고 한다 (NFR-006). 링의 빈 목록도 어긋났을 수 있어 큐를 새로 만든다.
+                ++mDeviceErrors;
+                VV_LOG_ERR("gpu: controlq completed unknown head %u", completion.head);
+                recoverDevice("unknown-completion");
+                return;
+            }
+            mGate->commandWakeup(&mSlotEvents[slot]);
         }
     }
 }

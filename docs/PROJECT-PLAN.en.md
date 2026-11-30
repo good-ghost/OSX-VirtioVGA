@@ -293,7 +293,7 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |
 | [X]    | WI-7.001  | Turn on only the host options and check 0.9.1 boot and 2D (V-01, V-02) | 0.5 |
-| [ ]    | WI-7.002  | Command slot conversion (no 3D) and 2D regression tests | 3 |
+| [X]    | WI-7.002  | Command slot conversion (no 3D) and 2D regression tests | 3 |
 | [ ]    | WI-7.003  | Shared memory capability, window allocator | 1.5 |
 | [ ]    | WI-7.004  | Feature negotiation, capset query | 1 |
 | [ ]    | WI-7.005  | Contexts, submission, fence timelines | 3 |
@@ -307,8 +307,8 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
   - [X] Interrupts, screen transfer, resolution switching and reboot are the same as before — interrupts (MSI-X, 12320) and screen transfer (5766) confirmed with 0 errors, timeouts and recoveries. Resolution switching and reboot inside the overlay confirmed by the user (normal)
   - [X] If it fails, confirmed that reverting only the host options boots the existing configuration — the original booted normally after the test (no RESOURCE_BLOB, 0 errors)
 - WI-7.002
-  - [ ] Unit tests for the command slot pool, out-of-order responses and the 2D reservation pass
-  - [ ] Without 3D commands, 2D tests (100 mode switches, sleep, cursor) are the same as before
+  - [X] Unit tests for the command slot pool, out-of-order responses and the 2D reservation pass — 14 in `CommandSlotsTests`, 100 in total pass (ASan, UBSan). kext 0.9.2
+  - [X] Without 3D commands, 2D tests (100 mode switches, sleep, cursor) are the same as before — 2026-11-30 overlay (Venus options on), 0.9.2: all 82146 commands completed; 0 timeouts, errors, recoveries, device errors and flush errors; 0 panics; sleep 3/3; 2 window size switches; driver object counts unchanged. Mode switching 94/100; all 6 failures are 640×480, and 0.9.1 (original) fails the same single mode of 18 in the same way (existing problem, T-06). Device reset recovery not tested (WI-7.008). Screen and cursor confirmed visually by the user (normal)
 - WI-7.003
   - [ ] Unit tests for `cfg_type` 8 parsing and range checks pass
   - [ ] Unit tests for the window allocator (fragmentation, exhaustion, overflow) pass
@@ -444,3 +444,4 @@ The requirements were not changed. After measuring in the relevant WI, a require
 | T-03 | REQ-043 is listed under both P3 and P6 in REQUIREMENT §11. It was placed in P6 (WI-6.001) to match priority C                               | —        |
 | T-04 | An OC-injected kext goes into the boot kernel collection while IOGraphicsFamily is in the system collection, so this driver loads after the system collection loads (WI-0.002 measurement). Need to check whether this affects boot framebuffer replacement and boot screen handover **Confirmed 2026-11-24 (kext 0.0.21): a kext that uses IOGraphicsFamily symbols is not loaded by OC injection. The IOFramebuffer subclass needs another load path, such as the auxiliary collection** | WI-2.006, WI-2.009 |
 | T-05 | AppleVirtIOPCITransport claims the GPU device first. Our kext loads late (T-04), so it cannot push it out by score in the same category (WI-1.001 measurement). Proceed with the coexistence approach, and switch to splitting the kext if an external reset is observed after our initialization | WI-1.003, WI-1.006 |
+| T-06 | When booting with a 640×480 window, that size is registered as a dynamic mode. After the window grows, the driver removes it from the list (0.9.1 log: `mode list rebuilt (10 modes)`) but WindowServer keeps it. Switching to it is ignored without an error (measured on 0.9.1 and 0.9.2, 2026-11-30). Other modes are not affected. Whether to fix it is not decided | — |

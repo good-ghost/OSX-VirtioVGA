@@ -61,31 +61,46 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
     if (self == nullptr || self->mTransport == nullptr || self->mQueues[v::gpu::kControlQueue] == nullptr) {
         return kIOReturnNotReady;
     }
-    if (self->mCommandInFlight) {
+    uint32_t slot = self->mSlots.acquire(v::SlotClass::Display);
+    if (slot == v::kNoSlot) {
         // 다른 스레드의 명령이 응답을 기다리는 중이다 (commandSleep 동안 게이트가 풀리므로 들어올 수 있다).
-        // 주기 전송(WI-2.005)과 다른 명령이 겹치므로 끝날 때까지 기다린다. 시간 초과된 명령은 복구(WI-1.006)가
-        // mCommandInFlight를 지우므로 여기서 영원히 기다리지 않는다. 그래도 기한을 넘기면 Busy로 돌려준다.
+        // 주기 전송(WI-2.005)과 다른 명령이 겹치므로 끝날 때까지 기다린다. 시간 초과된 명령도 주인이 슬롯을 놓으므로
+        // 여기서 영원히 기다리지 않는다. 그래도 기한을 넘기면 Busy로 돌려준다.
         AbsoluteTime waitDeadline = 0;
         clock_interval_to_deadline(kCommandTimeoutMs * 2, kMillisecondScale, &waitDeadline);
-        while (self->mCommandInFlight) {
-            if (self->mGate->commandSleep(&self->mCommandInFlight, waitDeadline, THREAD_UNINT) == kIOReturnTimeout) {
+        while ((slot = self->mSlots.acquire(v::SlotClass::Display)) == v::kNoSlot) {
+            if (self->mGate == nullptr) {
+                return kIOReturnNotReady;
+            }
+            if (self->mGate->commandSleep(&self->mSlotFreed, waitDeadline, THREAD_UNINT) == kIOReturnTimeout) {
+                // 기한이 지난 순간에 비었을 수 있으니 한 번 더 본다.
+                slot = self->mSlots.acquire(v::SlotClass::Display);
                 break;
             }
         }
-        if (self->mCommandInFlight) {
+        if (slot == v::kNoSlot) {
             return kIOReturnBusy;
         }
-        if (self->mTransport == nullptr || self->mQueues[v::gpu::kControlQueue] == nullptr) {
-            return kIOReturnNotReady;
+    }
+    // 어느 길로 나가든 슬롯을 놓고 기다리는 명령을 깨운다.
+    auto releaseSlot = [self, slot]() {
+        self->mSlots.release(slot);
+        if (self->mGate != nullptr) {  // 기다리는 사이 releaseDevice가 게이트를 놓았을 수 있다
+            self->mGate->commandWakeup(&self->mSlotFreed, false);
         }
+    };
+    if (self->mTransport == nullptr || self->mQueues[v::gpu::kControlQueue] == nullptr) {
+        releaseSlot();
+        return kIOReturnNotReady;
     }
     const uint32_t requestBytes = static_cast<uint32_t *>(lengths)[0];
     const uint32_t responseBytes = static_cast<uint32_t *>(lengths)[1];
-    auto *buffer = static_cast<uint8_t *>(self->mCommandBuffer->cpuAddress());
+    const size_t slotOffset = size_t{slot} * kCommandBufferBytes;
+    auto *buffer = static_cast<uint8_t *>(self->mCommandBuffer->cpuAddress()) + slotOffset;
     bcopy(request, buffer, requestBytes);
     bzero(buffer + kResponseOffset, responseBytes);
 
-    const uint64_t base = self->mCommandBuffer->deviceAddress();
+    const uint64_t base = self->mCommandBuffer->deviceAddress() + slotOffset;
     const v::RingSegment segments[] = {
         {base, requestBytes, false},
         {base + kResponseOffset, responseBytes, true},
@@ -93,42 +108,51 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
     VirtioQueue *queue = self->mQueues[v::gpu::kControlQueue];
     uint16_t head = 0;
     if (!queue->ring().add(segments, 2, head)) {
+        releaseSlot();
         return kIOReturnNoResources;
     }
-    self->mCommandHead = head;
-    self->mCommandDone = false;
-    self->mCommandInFlight = true;
+    if (!self->mSlots.submitted(slot, head)) {
+        // 링이 준 head가 이미 쓰이는 중이다. 링과 슬롯이 어긋났으므로 장치를 되돌린다.
+        VV_LOG_ERR("gpu: descriptor head %u already in flight", head);
+        self->recoverDevice("slot-head-conflict");
+        releaseSlot();
+        return kIOReturnInternalError;
+    }
     ++self->mCommandsSent;
     self->mTransport->notifyQueue(queue);
 
     AbsoluteTime deadline = 0;
     clock_interval_to_deadline(kCommandTimeoutMs, kMillisecondScale, &deadline);
-    while (!self->mCommandDone) {
+    while (self->mSlots.state(slot) == v::SlotState::InFlight) {
         // commandSleep은 깨워지면 kIOReturnSuccess, 기한이 지나면 kIOReturnTimeout을 돌려준다.
-        if (self->mGate->commandSleep(&self->mCommandDone, deadline, THREAD_UNINT) == kIOReturnTimeout) {
+        if (self->mGate == nullptr ||
+            self->mGate->commandSleep(&self->mSlotEvents[slot], deadline, THREAD_UNINT) == kIOReturnTimeout) {
             break;
         }
     }
-    // 끝나면(성공·시간 초과·버려짐 모두) 기다리는 다음 명령을 깨운다.
-    auto wakeWaiters = [self]() { self->mGate->commandWakeup(&self->mCommandInFlight, false); };
-    if (!self->mCommandDone) {
+    if (self->mSlots.state(slot) == v::SlotState::InFlight) {
         ++self->mCommandTimeouts;
         VV_LOG_ERR("gpu: command timed out after %u ms (head %u)", kCommandTimeoutMs, head);
         // 장치가 명령을 쥐고 있어 링을 더 쓸 수 없다. reset으로 되찾는다 (게이트 안이라 확인 명령은 미뤄진다).
         self->recoverDevice("command-timeout");
-        wakeWaiters();
+        releaseSlot();
         return kIOReturnTimeout;
     }
-    if (!self->mCommandInFlight) {
+    if (self->mSlots.state(slot) != v::SlotState::Done) {
         // 기다리는 사이 복구가 일어나 명령이 버려졌다.
-        wakeWaiters();
+        releaseSlot();
         return kIOReturnAborted;
     }
-    self->mCommandInFlight = false;
-    wakeWaiters();
     bcopy(buffer + kResponseOffset, response, responseBytes);
-    *static_cast<uint32_t *>(written) = self->mCommandWritten;
+    *static_cast<uint32_t *>(written) = self->mSlots.written(slot);
+    releaseSlot();
     return kIOReturnSuccess;
+}
+
+void VirtioGpuDevice::abortCommands()
+{
+    // 버려진 슬롯은 주인이 깨어나 놓는다 (CommandSlots::abortAll).
+    mSlots.abortAll([this](uint32_t slot) { mGate->commandWakeup(&mSlotEvents[slot]); });
 }
 
 IOReturn VirtioGpuDevice::sendCommand(const void *request, uint32_t requestBytes, void *response,

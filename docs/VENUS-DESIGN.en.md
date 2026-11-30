@@ -69,8 +69,9 @@ The single command buffer becomes a **slot pool**. A slot has request and respon
 - Completions find their slot by `head`. Responses may arrive out of order.
 - 2D commands wait for a response as now. Fenced submissions do not wait; completion advances a timeline.
 - **A share is reserved for 2D.** The number of slots 3D can use at once is capped, so a full 3D load does not block the screen transfer or the cursor. Submissions over the cap wait.
-- The controlq size grows from 64 to 256 (device maximum 1024). 3D starts at a maximum of 48 commands and is tuned by measurement.
-- The relative order of 2D commands stays as now.
+- Only with 3D on, the controlq size grows from 64 to 256 and the render slot buffers are allocated (device maximum 1024). 3D starts at a maximum of 48 commands and is tuned by measurement. With 3D off, the queue and buffer sizes are the same as 0.9.1 (NFR-015).
+- 2D commands are sent one at a time as now (one display slot), so their relative order is unchanged.
+- An aborted slot is not reused until its waiting owner wakes and releases it. A completion for a command that was not sent is treated as a device error and recovered (WI-7.002).
 
 ### 4.3 Timeouts and recovery
 

@@ -30,6 +30,8 @@ using namespace vv::gpudevice;
 namespace {
 constexpr const char *kDirtyProperty = "VVDirtyFlush";
 constexpr const char *kDirtyTileProperty = "VVDirtyTile";
+// 3D 자체 시험 (WI-7.005, VirtioGpuDeviceRender.cpp)
+constexpr const char *kRenderTestProperty = "VVRenderTest";
 constexpr const char *kDirtyBootArg = "vvideo_dirty";
 constexpr const char *kDirtyTileBootArg = "vvideo_dirty_tile";
 // 한 주기에 보내는 TRANSFER 수 한도. 넘으면 전체를 덮는 사각형 하나로 보낸다 (명령 왕복 수 제한).
@@ -93,6 +95,13 @@ IOReturn VirtioGpuDevice::setProperties(OSObject *properties)
             return kIOReturnBadArgument;
         }
         known = true;
+    }
+    if (OSObject *object = dict->getObject(kRenderTestProperty)) {
+        uint32_t count = 0;
+        if (!readNumber(object, &count)) {
+            return kIOReturnBadArgument;
+        }
+        return runRenderTest(count);
     }
     if (!known) {
         return kIOReturnUnsupported;

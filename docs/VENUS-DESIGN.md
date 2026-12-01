@@ -103,7 +103,7 @@ VirtioGpuUserClient ── Context 1개
 
 - `ctx_id`와 `resource_id`는 커널이 정합니다. `resource_id`는 2D와 같은 번호 공간을 씁니다.
 - resource는 만든 컨텍스트만 쓸 수 있습니다. 컨텍스트 사이 공유는 A 단계에 없습니다. QEMU는 `CTX_ATTACH_RESOURCE`의 소유권을 검사하지 않으므로(소스에 "TODO add security") **커널이 막아야 합니다.**
-- 해제 순서: ① 새 호출 거절 ② 대기 깨움 ③ 사용자 매핑 해제 ④ `UNMAP_BLOB` 완료 ⑤ `CTX_DETACH` → `UNREF` ⑥ `CTX_DESTROY` ⑦ 창 범위 반환.
+- 해제 순서: ① 새 호출 거절, 남은 제출을 최대 3초 기다림 ② 대기 깨움 ③ 사용자 매핑 해제 ④ `UNMAP_BLOB` 완료 ⑤ `CTX_DETACH` → `UNREF` ⑥ `CTX_DESTROY` ⑦ 창 범위 반환.
 - **④보다 ③이 반드시 먼저입니다.** 매핑이 남은 채 창을 비우면 게스트가 빈 주소를 읽게 됩니다. 그래서 매핑은 `clientMemoryForType`에 맡기지 않고 커널이 만들어 `IOMemoryMap`을 소유합니다.
 - 프로세스가 죽으면 `clientDied`가 같은 순서로 정리합니다. 워크루프 밖에서 실행합니다.
 
@@ -112,6 +112,8 @@ VirtioGpuUserClient ── Context 1개
 - 컨텍스트마다 ring 0~63의 timeline을 둡니다. 64비트 순번이 하나씩 늘어납니다.
 - 요청에 `FENCE | INFO_RING_IDX`를 함께 켭니다. 응답이 오면 해당 ring의 완료 순번을 **큰 쪽으로만** 올립니다.
 - 응답이 오류이면 그 컨텍스트를 `lost`로 표시합니다.
+- 컨텍스트 하나가 걸어 둘 수 있는 제출은 16개입니다. 명령 슬롯 48개를 하나가 독차지하지 못하게 합니다.
+- QEMU 10.0.13은 fence를 만들지 못해도 오류를 알리지 않아 응답이 오지 않을 수 있습니다(소스 확인). 그런 컨텍스트는 없앨 때 3초를 기다린 뒤 자리와 슬롯을 남겨 두며(Zombie), 화면 몫에는 영향이 없습니다. 장치 reset이 일어나면 모두 회수됩니다.
 - 응답 헤더의 `fence_id`·`ctx_id`·`ring_idx`는 믿지 않고 슬롯에 적어 둔 값을 씁니다.
 
 ## 5. 사용자 공간 인터페이스

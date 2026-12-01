@@ -45,13 +45,13 @@ IOReturn toIOReturn(v::gpu::CommandResult result, IOReturn transportError)
 } // namespace
 
 IOReturn VirtioGpuDevice::submitCommand(const void *request, uint32_t requestBytes, void *response,
-                                       uint32_t responseBytes, uint32_t *written)
+                                       uint32_t responseBytes, uint32_t *written, v::SlotClass slotClass)
 {
     if (mGate == nullptr || request == nullptr || response == nullptr || requestBytes == 0 ||
         requestBytes > kMaxRequestBytes || responseBytes > kCommandBufferBytes - kResponseOffset) {
         return kIOReturnBadArgument;
     }
-    uint32_t lengths[2] = {requestBytes, responseBytes};
+    uint32_t lengths[3] = {requestBytes, responseBytes, static_cast<uint32_t>(slotClass)};
     return mGate->runAction(&VirtioGpuDevice::gatedSubmit, const_cast<void *>(request), response, lengths, written);
 }
 
@@ -61,20 +61,21 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
     if (self == nullptr || self->mTransport == nullptr || self->mQueues[v::gpu::kControlQueue] == nullptr) {
         return kIOReturnNotReady;
     }
-    uint32_t slot = self->mSlots.acquire(v::SlotClass::Display);
+    const auto slotClass = static_cast<v::SlotClass>(static_cast<uint32_t *>(lengths)[2]);
+    uint32_t slot = self->mSlots.acquire(slotClass);
     if (slot == v::kNoSlot) {
         // 다른 스레드의 명령이 응답을 기다리는 중이다 (commandSleep 동안 게이트가 풀리므로 들어올 수 있다).
         // 주기 전송(WI-2.005)과 다른 명령이 겹치므로 끝날 때까지 기다린다. 시간 초과된 명령도 주인이 슬롯을 놓으므로
         // 여기서 영원히 기다리지 않는다. 그래도 기한을 넘기면 Busy로 돌려준다.
         AbsoluteTime waitDeadline = 0;
         clock_interval_to_deadline(kCommandTimeoutMs * 2, kMillisecondScale, &waitDeadline);
-        while ((slot = self->mSlots.acquire(v::SlotClass::Display)) == v::kNoSlot) {
+        while ((slot = self->mSlots.acquire(slotClass)) == v::kNoSlot) {
             if (self->mGate == nullptr) {
                 return kIOReturnNotReady;
             }
             if (self->mGate->commandSleep(&self->mSlotFreed, waitDeadline, THREAD_UNINT) == kIOReturnTimeout) {
                 // 기한이 지난 순간에 비었을 수 있으니 한 번 더 본다.
-                slot = self->mSlots.acquire(v::SlotClass::Display);
+                slot = self->mSlots.acquire(slotClass);
                 break;
             }
         }
@@ -95,12 +96,11 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
     }
     const uint32_t requestBytes = static_cast<uint32_t *>(lengths)[0];
     const uint32_t responseBytes = static_cast<uint32_t *>(lengths)[1];
-    const size_t slotOffset = size_t{slot} * kCommandBufferBytes;
-    auto *buffer = static_cast<uint8_t *>(self->mCommandBuffer->cpuAddress()) + slotOffset;
+    uint64_t base = 0;
+    uint8_t *buffer = self->slotMemory(slot, base);
     bcopy(request, buffer, requestBytes);
     bzero(buffer + kResponseOffset, responseBytes);
 
-    const uint64_t base = self->mCommandBuffer->deviceAddress() + slotOffset;
     const v::RingSegment segments[] = {
         {base, requestBytes, false},
         {base + kResponseOffset, responseBytes, true},
@@ -149,15 +149,41 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
     return kIOReturnSuccess;
 }
 
+uint8_t *VirtioGpuDevice::slotMemory(uint32_t slot, uint64_t &deviceAddress) const
+{
+    if (slot < kDisplaySlotCount) {
+        const size_t offset = size_t{slot} * kCommandBufferBytes;
+        deviceAddress = mCommandBuffer->deviceAddress() + offset;
+        return static_cast<uint8_t *>(mCommandBuffer->cpuAddress()) + offset;
+    }
+    const size_t offset = size_t{slot - kDisplaySlotCount} * kRenderSlotBytes;
+    deviceAddress = mRenderBuffer->deviceAddress() + offset;
+    return static_cast<uint8_t *>(mRenderBuffer->cpuAddress()) + offset;
+}
+
 void VirtioGpuDevice::abortCommands()
 {
-    // 버려진 슬롯은 주인이 깨어나 놓는다 (CommandSlots::abortAll).
-    mSlots.abortAll([this](uint32_t slot) { mGate->commandWakeup(&mSlotEvents[slot]); });
+    if (mGate == nullptr) {
+        return;
+    }
+    // 장치가 컨텍스트를 모두 잃었다. 기다리던 fence는 오류로 끝난다.
+    mContexts.loseAll();
+    // 버려진 슬롯은 주인이 깨어나 놓는다 (CommandSlots::abortAll). 비동기 제출은 주인이 없어 여기서 놓는다.
+    mSlots.abortAll([this](uint32_t slot) {
+        if (mRenderSubmits[slot].active) {
+            finishRenderSlot(slot);
+        } else {
+            mGate->commandWakeup(&mSlotEvents[slot]);
+        }
+    });
+    for (uint8_t &event : mContextEvents) {
+        mGate->commandWakeup(&event);
+    }
 }
 
 IOReturn VirtioGpuDevice::sendCommand(const void *request, uint32_t requestBytes, void *response,
                                      uint32_t responseBytes, v::gpu::CtrlType expected, uint32_t logArg,
-                                     v::gpu::CommandResult *resultOut)
+                                     v::gpu::CommandResult *resultOut, v::SlotClass slotClass)
 {
     const uint32_t commandType = static_cast<const v::gpu::CtrlHdr *>(request)->type;
     const char *commandName = v::gpu::ctrlTypeName(commandType);
@@ -173,7 +199,7 @@ IOReturn VirtioGpuDevice::sendCommand(const void *request, uint32_t requestBytes
         return kIOReturnNotPermitted;
     }
     uint32_t written = 0;
-    const IOReturn submitted = submitCommand(request, requestBytes, response, responseBytes, &written);
+    const IOReturn submitted = submitCommand(request, requestBytes, response, responseBytes, &written, slotClass);
     if (submitted != kIOReturnSuccess) {
         ++mCommandErrors;
         VV_LOG_ERR("gpu: %s arg=0x%x not completed: 0x%x", commandName, logArg, submitted);

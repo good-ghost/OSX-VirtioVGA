@@ -32,6 +32,7 @@ static const char *const kSummaryKeys[][2] = {
     {"VVNegotiation", "features"},
     {"VVHostVisible", "host window"},
     {"VVRender", "render"},
+    {"VVRenderStats", "render stats"},
 };
 
 // VirtioGpuDevice는 registerService를 하지 않아 IOServiceGetMatchingService로 찾을 수 없다. 서비스 평면을 돈다.

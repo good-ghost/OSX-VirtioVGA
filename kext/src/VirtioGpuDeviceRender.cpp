@@ -1,10 +1,19 @@
-// VirtioGpuDevice의 3D(Venus) 준비 (WI-7.004, REQ-080, REQ-081). boot-arg `vvideo_3d=1`일 때만 쓴다.
-// 지금은 feature 협상 결과와 capset만 다룬다. 컨텍스트·blob·user client는 이후 WI에서 더한다.
+// VirtioGpuDevice의 3D(Venus) 부분. boot-arg `vvideo_3d=1`일 때만 쓴다.
+// WI-7.004: feature 협상 결과와 capset (REQ-080, REQ-081).
+// WI-7.005: 컨텍스트, 명령 제출, fence timeline (REQ-082, REQ-084). blob과 user client는 이후 WI에서 더한다.
+//
+// 제출은 fence를 달아 보내고 응답을 기다리지 않는다. 장치는 GPU 작업이 끝나야 응답하므로 시간 제한으로 장치를
+// reset하지 않는다 (REQ-024 v1.5). QEMU 10.0.13은 fence를 만들지 못해도 오류를 알리지 않으므로 응답이 영영 오지
+// 않을 수 있다. 그때는 컨텍스트가 Zombie로 남아 그 슬롯만 못 쓰게 되고, 화면 몫은 영향을 받지 않는다.
 #include "VirtioGpuDevice.hpp"
 #include "VirtioGpuDevicePrivate.hpp"
 
+#include <IOKit/IOCommandGate.h>
+
+#include "VVDmaBuffer.hpp"
 #include "VVLog.hpp"
 #include "VirtioPciTransport.hpp"
+#include "VirtioQueue.hpp"
 
 namespace {
 namespace v = vv::virtio;
@@ -16,6 +25,21 @@ struct VenusCapsetResponse {
     uint8_t data[v::gpu::kMaxVenusCapsetBytes];
 };
 static_assert(sizeof(VenusCapsetResponse) <= kCommandBufferBytes - kResponseOffset, "capset 응답이 명령 버퍼보다 크다");
+
+// 호스트 로그에 보이는 컨텍스트 이름.
+constexpr char kContextName[] = "VirtioVGA";
+static_assert(sizeof(kContextName) <= v::gpu::kContextNameBytes, "context name");
+// SUBMIT_3D의 명령은 32비트 단위다 (QEMU는 size / 4개만 읽는다).
+constexpr uint32_t kSubmitUnitBytes = sizeof(uint32_t);
+// 슬롯이나 컨텍스트 몫이 빌 때까지, 그리고 fence 한 번을 기다리는 최대 시간.
+constexpr uint32_t kRenderWaitMs = 1000;
+// 컨텍스트를 없애기 전에 남은 제출을 기다리는 시간.
+constexpr uint32_t kRenderDrainMs = 3000;
+constexpr uint32_t kRenderDrainPollMs = 5;
+// 자체 시험
+constexpr uint32_t kMaxRenderTestCount = 10000;
+constexpr uint32_t kRenderTestSubmits = 4;
+constexpr uint32_t kRenderTestParallel = 4;
 } // namespace
 
 void VirtioGpuDevice::queryCapsets()
@@ -97,4 +121,350 @@ void VirtioGpuDevice::publishRender()
     }
     setProperty("VVRender", summary);
     VV_LOG_INFO("gpu: render %s", summary);
+}
+
+template <typename Action>
+IOReturn VirtioGpuDevice::inGate(Action action)
+{
+    if (mGate == nullptr) {
+        return kIOReturnNotReady;
+    }
+    return mGate->runAction(
+        [](OSObject *, void *argument, void *, void *, void *) -> IOReturn { return (*static_cast<Action *>(argument))(); },
+        &action);
+}
+
+void VirtioGpuDevice::prepareRender()
+{
+    if (mRenderDecision != v::RenderDecision::Enabled || mCapsetStatus != v::gpu::CapsetStatus::Ready) {
+        return;
+    }
+    VirtioQueue *queue = mQueues[v::gpu::kControlQueue];
+    const uint16_t queueSize = queue != nullptr ? queue->size() : 0;
+    const char *failure = nullptr;
+    if (v::renderSlotLimit(queueSize, kDisplaySlotCount, kRenderSlotCount) < kRenderSlotCount) {
+        failure = "queue-too-small";
+    } else if (mRenderBuffer = VVDmaBuffer::withLength(size_t{kRenderSlotBytes} * kRenderSlotCount);
+               mRenderBuffer == nullptr) {
+        failure = "buffer";
+    } else if (inGate([this]() {
+                   return mSlots.configure(kDisplaySlotCount, kRenderSlotCount) ? kIOReturnSuccess : kIOReturnBusy;
+               }) != kIOReturnSuccess) {
+        failure = "slots";
+    }
+    VV_LOG_INFO("gpu: render slots %s (queue %u, %u slots)", failure == nullptr ? "ready" : failure, queueSize,
+                mSlots.renderSlots());
+    setProperty("VVRenderSlots", failure == nullptr ? "ready" : failure);
+    vv::publishLog(this);
+}
+
+bool VirtioGpuDevice::isRenderReady() const
+{
+    return !mStopping && !mGivenUp && mTransport != nullptr && mGate != nullptr && mRenderBuffer != nullptr &&
+           mRenderDecision == v::RenderDecision::Enabled && mCapsetStatus == v::gpu::CapsetStatus::Ready &&
+           mSlots.renderSlots() != 0;
+}
+
+IOReturn VirtioGpuDevice::createRenderContext(uint32_t *indexOut)
+{
+    if (!isRenderReady()) {
+        return kIOReturnNotReady;
+    }
+    uint32_t index = vv::render::kNoContext;
+    inGate([this, &index]() {
+        index = mContexts.reserve();
+        return kIOReturnSuccess;
+    });
+    if (index == vv::render::kNoContext) {
+        return kIOReturnNoResources;
+    }
+    v::gpu::CtxCreate request{};
+    request.hdr.type = static_cast<uint32_t>(v::gpu::CtrlType::CmdCtxCreate);
+    request.hdr.ctxId = RenderContexts::deviceId(index);
+    request.nameLength = sizeof(kContextName) - 1;
+    request.contextInit = v::gpu::kCapsetIdVenus;
+    bcopy(kContextName, request.name, sizeof(kContextName));
+    v::gpu::CtrlHdr response{};
+    const IOReturn created = sendCommand(&request, sizeof(request), &response, sizeof(response),
+                                         v::gpu::CtrlType::RespOkNodata, request.hdr.ctxId, nullptr,
+                                         v::SlotClass::Render);
+    const IOReturn activated = inGate([this, index, created]() {
+        if (created != kIOReturnSuccess) {
+            mContexts.abandon(index);
+            return created;
+        }
+        return mContexts.activate(index) ? kIOReturnSuccess : kIOReturnAborted;
+    });
+    if (activated == kIOReturnSuccess) {
+        *indexOut = index;
+    }
+    return activated;
+}
+
+void VirtioGpuDevice::destroyRenderContext(uint32_t index)
+{
+    if (inGate([this, index]() { return mContexts.beginClose(index) ? kIOReturnSuccess : kIOReturnNotFound; }) !=
+        kIOReturnSuccess) {
+        return;
+    }
+    // 끝나지 않은 제출을 두고 없애면 그 fence의 응답이 오지 않을 수 있다. 잠시 기다린다.
+    auto pending = [this, index]() {
+        uint32_t count = 0;
+        inGate([this, index, &count]() {
+            count = mContexts.inFlight(index);
+            return kIOReturnSuccess;
+        });
+        return count;
+    };
+    uint32_t remaining = pending();
+    for (uint32_t waited = 0; remaining != 0 && waited < kRenderDrainMs && !mStopping; waited += kRenderDrainPollMs) {
+        IOSleep(kRenderDrainPollMs);
+        remaining = pending();
+    }
+    if (remaining != 0) {
+        ++mRenderErrors;
+        VV_LOG_ERR("gpu: context %u destroyed with %u pending submits", RenderContexts::deviceId(index), remaining);
+    }
+    if (isRenderReady()) {
+        // reset으로 이미 없어진 컨텍스트여도 해롭지 않다: 이 번호는 finishClose 전까지 다시 쓰지 않는다.
+        v::gpu::CtrlHdr request{};
+        request.type = static_cast<uint32_t>(v::gpu::CtrlType::CmdCtxDestroy);
+        request.ctxId = RenderContexts::deviceId(index);
+        v::gpu::CtrlHdr response{};
+        sendCommand(&request, sizeof(request), &response, sizeof(response), v::gpu::CtrlType::RespOkNodata,
+                    request.ctxId, nullptr, v::SlotClass::Render);
+    }
+    inGate([this, index]() {
+        mContexts.finishClose(index);
+        return kIOReturnSuccess;
+    });
+}
+
+IOReturn VirtioGpuDevice::submitRender(uint32_t index, uint32_t ring, const void *data, uint32_t bytes,
+                                       uint64_t *sequenceOut)
+{
+    if (!isRenderReady()) {
+        return kIOReturnNotReady;
+    }
+    if (ring >= vv::render::kRingsPerContext || bytes > kMaxRenderSubmitBytes || bytes % kSubmitUnitBytes != 0 ||
+        (bytes != 0 && data == nullptr)) {
+        return kIOReturnBadArgument;
+    }
+    return inGate([this, index, ring, data, bytes, sequenceOut]() -> IOReturn {
+        AbsoluteTime deadline = 0;
+        clock_interval_to_deadline(kRenderWaitMs, kMillisecondScale, &deadline);
+        uint32_t slot = v::kNoSlot;
+        for (;;) {
+            // 기다리는 사이 게이트가 풀리므로 상태를 매번 다시 본다.
+            if (!isRenderReady()) {
+                return kIOReturnNotReady;
+            }
+            if (!mContexts.isActive(index)) {
+                return mContexts.isLost(index) ? kIOReturnAborted : kIOReturnBadArgument;
+            }
+            if (mContexts.hasRoom(index) && (slot = mSlots.acquire(v::SlotClass::Render)) != v::kNoSlot) {
+                break;
+            }
+            const IOReturn slept = mGate->commandSleep(&mSlotFreed, deadline, THREAD_ABORTSAFE);
+            if (slept == kIOReturnTimeout) {
+                return kIOReturnBusy;
+            }
+            if (slept == kIOReturnAborted) {
+                return kIOReturnAborted;
+            }
+        }
+        auto giveBack = [this, slot]() {
+            mSlots.release(slot);
+            mGate->commandWakeup(&mSlotFreed, false);
+        };
+        uint64_t sequence = 0;
+        VirtioQueue *queue = mQueues[v::gpu::kControlQueue];
+        if (queue == nullptr || !mContexts.beginSubmit(index, ring, sequence)) {
+            giveBack();
+            return kIOReturnNotReady;
+        }
+        uint64_t base = 0;
+        uint8_t *memory = slotMemory(slot, base);
+        v::gpu::CmdSubmit request{};
+        request.hdr.type = static_cast<uint32_t>(v::gpu::CtrlType::CmdSubmit3d);
+        request.hdr.flags = v::gpu::kFlagFence | v::gpu::kFlagInfoRingIdx;
+        request.hdr.fenceId = sequence;
+        request.hdr.ctxId = RenderContexts::deviceId(index);
+        request.hdr.ringIdx = static_cast<uint8_t>(ring);
+        request.size = bytes;
+        bcopy(&request, memory, sizeof(request));
+        bzero(memory + kResponseOffset, sizeof(v::gpu::CtrlHdr));
+        v::RingSegment segments[v::kDescriptorsPerRenderSlot] = {};
+        uint16_t count = 0;
+        segments[count++] = {base, sizeof(request), false};
+        if (bytes != 0) {
+            bcopy(data, memory + kCommandBufferBytes, bytes);
+            segments[count++] = {base + kCommandBufferBytes, bytes, false};
+        }
+        segments[count++] = {base + kResponseOffset, sizeof(v::gpu::CtrlHdr), true};
+        uint16_t head = 0;
+        if (!queue->ring().add(segments, count, head)) {
+            mContexts.cancelSubmit(index, ring, sequence);
+            giveBack();
+            return kIOReturnNoResources;
+        }
+        if (!mSlots.submitted(slot, head)) {
+            mContexts.cancelSubmit(index, ring, sequence);
+            VV_LOG_ERR("gpu: descriptor head %u already in flight", head);
+            recoverDevice("slot-head-conflict");
+            giveBack();
+            return kIOReturnInternalError;
+        }
+        mRenderSubmits[slot] = RenderSubmit{true, index, ring, sequence};
+        ++mRenderSubmitted;
+        mTransport->notifyQueue(queue);
+        *sequenceOut = sequence;
+        return kIOReturnSuccess;
+    });
+}
+
+void VirtioGpuDevice::finishRenderSlot(uint32_t slot)
+{
+    // 게이트(워크루프) 안에서 부른다. 완료(Done)와 reset으로 버려짐(Aborted) 모두 여기로 온다.
+    const RenderSubmit submit = mRenderSubmits[slot];
+    mRenderSubmits[slot] = RenderSubmit{};
+    bool ok = false;
+    if (mSlots.state(slot) == v::SlotState::Done) {
+        uint64_t base = 0;
+        const auto *response = reinterpret_cast<const v::gpu::CtrlHdr *>(slotMemory(slot, base) + kResponseOffset);
+        const uint32_t type = response->type;
+        const auto check = v::gpu::checkResponse(mSlots.written(slot), sizeof(v::gpu::CtrlHdr), type,
+                                                 v::gpu::CtrlType::RespOkNodata);
+        ok = check == v::gpu::ResponseError::None;
+        if (!ok) {
+            VV_LOG_ERR("gpu: SUBMIT_3D ctx %u ring %u seq %llu -> %s", RenderContexts::deviceId(submit.context),
+                       submit.ring, submit.sequence, v::gpu::ctrlTypeName(type));
+        }
+    }
+    ++(ok ? mRenderCompleted : mRenderErrors);
+    mContexts.endSubmit(submit.context, submit.ring, submit.sequence, ok);
+    mSlots.release(slot);
+    mGate->commandWakeup(&mSlotFreed, false);
+    mGate->commandWakeup(&mContextEvents[submit.context], false);
+}
+
+IOReturn VirtioGpuDevice::waitRender(uint32_t index, uint32_t ring, uint64_t sequence, uint32_t timeoutMs)
+{
+    if (index >= kMaxRenderContexts) {
+        return kIOReturnBadArgument;
+    }
+    const uint32_t bounded = timeoutMs < kRenderWaitMs ? timeoutMs : kRenderWaitMs;
+    return inGate([this, index, ring, sequence, bounded]() -> IOReturn {
+        AbsoluteTime deadline = 0;
+        clock_interval_to_deadline(bounded, kMillisecondScale, &deadline);
+        for (bool expired = false;;) {
+            switch (mContexts.fence(index, ring, sequence)) {
+            case vv::render::FenceStatus::Signaled: return kIOReturnSuccess;
+            case vv::render::FenceStatus::Lost: return kIOReturnAborted;
+            case vv::render::FenceStatus::Invalid: return kIOReturnBadArgument;
+            case vv::render::FenceStatus::Pending: break;
+            }
+            if (expired || bounded == 0) {
+                return kIOReturnTimeout;
+            }
+            const IOReturn slept = mGate->commandSleep(&mContextEvents[index], deadline, THREAD_ABORTSAFE);
+            if (slept == kIOReturnAborted) {
+                return kIOReturnAborted;
+            }
+            expired = slept == kIOReturnTimeout;  // 기한이 지난 순간에 끝났을 수 있으니 한 번 더 본다
+        }
+    });
+}
+
+void VirtioGpuDevice::publishRenderStats()
+{
+    if (mRenderDecision != v::RenderDecision::Enabled) {
+        return;
+    }
+    char summary[kSummaryBytes];
+    snprintf(summary, sizeof(summary), "contexts=%u zombies=%u submitted=%u completed=%u errors=%u",
+             mContexts.count(vv::render::ContextState::Active), mContexts.count(vv::render::ContextState::Zombie),
+             mRenderSubmitted, mRenderCompleted, mRenderErrors);
+    setProperty("VVRenderStats", summary);
+}
+
+IOReturn VirtioGpuDevice::runRenderTest(uint32_t count)
+{
+    if (count == 0 || count > kMaxRenderTestCount) {
+        return kIOReturnBadArgument;
+    }
+    if (!isRenderReady()) {
+        return kIOReturnNotReady;
+    }
+    if (!OSCompareAndSwap(0, 1, reinterpret_cast<volatile UInt32 *>(&mRenderTestActive))) {
+        return kIOReturnBusy;
+    }
+    uint32_t passed = 0;
+    uint64_t totalUs = 0;
+    uint64_t worstUs = 0;
+    const char *failure = "none";
+    IOReturn result = kIOReturnSuccess;
+    auto now = []() {
+        uint64_t ticks = 0;
+        uint64_t nanoseconds = 0;
+        clock_get_uptime(&ticks);
+        absolutetime_to_nanoseconds(ticks, &nanoseconds);
+        return nanoseconds / 1000;
+    };
+    // 컨텍스트 여러 개를 만들고, 번갈아 빈 제출을 하고, 역순으로 기다린 뒤 없앤다.
+    for (uint32_t loop = 0; loop < count && result == kIOReturnSuccess && !mStopping; ++loop) {
+        uint32_t contexts[kRenderTestParallel];
+        uint64_t sequences[kRenderTestParallel] = {};
+        uint32_t created = 0;
+        for (; created < kRenderTestParallel; ++created) {
+            result = createRenderContext(&contexts[created]);
+            if (result != kIOReturnSuccess) {
+                failure = "create";
+                break;
+            }
+        }
+        const uint64_t started = now();
+        for (uint32_t i = 0; i < kRenderTestSubmits * kRenderTestParallel && result == kIOReturnSuccess; ++i) {
+            const uint32_t which = i % kRenderTestParallel;
+            result = submitRender(contexts[which], 0, nullptr, 0, &sequences[which]);
+            if (result != kIOReturnSuccess) {
+                failure = "submit";
+            }
+        }
+        for (uint32_t i = kRenderTestParallel; i > 0 && result == kIOReturnSuccess; --i) {
+            result = waitRender(contexts[i - 1], 0, sequences[i - 1], kRenderWaitMs);
+            if (result != kIOReturnSuccess) {
+                failure = "wait";
+            }
+        }
+        const uint64_t elapsed = now() - started;
+        // 잘못된 요청은 장치에 닿기 전에 거절돼야 한다.
+        uint64_t ignored = 0;
+        if (result == kIOReturnSuccess &&
+            (waitRender(contexts[0], 0, sequences[0] + 1, 0) != kIOReturnBadArgument ||
+             waitRender(contexts[0], vv::render::kRingsPerContext, 1, 0) != kIOReturnBadArgument ||
+             submitRender(contexts[0], vv::render::kRingsPerContext, nullptr, 0, &ignored) != kIOReturnBadArgument ||
+             submitRender(contexts[0], 0, &ignored, kSubmitUnitBytes - 1, &ignored) != kIOReturnBadArgument ||
+             submitRender(vv::render::kNoContext, 0, nullptr, 0, &ignored) != kIOReturnBadArgument)) {
+            result = kIOReturnInvalid;
+            failure = "bad-argument";
+        }
+        for (uint32_t i = 0; i < created; ++i) {
+            destroyRenderContext(contexts[i]);
+        }
+        if (result == kIOReturnSuccess) {
+            ++passed;
+            totalUs += elapsed;
+            worstUs = elapsed > worstUs ? elapsed : worstUs;
+        }
+    }
+    char summary[kSummaryBytes];
+    snprintf(summary, sizeof(summary), "loops=%u/%u failure=%s ret=0x%x fence-us avg=%llu max=%llu", passed, count,
+             failure, result, passed != 0 ? totalUs / passed : 0, worstUs);
+    setProperty("VVRenderTest", summary);
+    VV_LOG_INFO("gpu: render test %s", summary);
+    publishRenderStats();
+    vv::publishLog(this);
+    mRenderTestActive = 0;
+    return result;
 }

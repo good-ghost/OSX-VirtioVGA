@@ -1,4 +1,4 @@
-// virtio-gpu 정의 (WI-0.008). 이 드라이버가 쓰는 2D·커서와 capset 조회(WI-7.004) 부분만 둔다.
+// virtio-gpu 정의 (WI-0.008). 이 드라이버가 쓰는 2D·커서, capset 조회(WI-7.004), 컨텍스트·제출(WI-7.005) 부분만 둔다.
 //
 // 출처 (NFR-012: Linux·QEMU 헤더를 복사하지 않고 사양 원문에서 옮겼다):
 //   VIRTIO 사양 §5.7 GPU Device. 1.2 cs01 HTML 읽기가 중간에 잘려, 사양 LaTeX 소스 master에서 옮겼다:
@@ -62,6 +62,10 @@ enum class CtrlType : uint32_t {
     CmdGetCapsetInfo = 0x0108,
     CmdGetCapset = 0x0109,
     CmdGetEdid = 0x010A,
+    // 3D 명령 (WI-7.005). 쓰는 것만 둔다
+    CmdCtxCreate = 0x0200,
+    CmdCtxDestroy = 0x0201,
+    CmdSubmit3d = 0x0207,
     // 커서 명령 (cursorq)
     CmdUpdateCursor = 0x0300,
     CmdMoveCursor = 0x0301,
@@ -172,6 +176,26 @@ struct GetCapset {
     uint32_t capsetVersion;
 };
 static_assert(sizeof(GetCapset) == 32, "§5.7.6");
+
+// VIRTIO_GPU_CMD_CTX_CREATE (feature::kContextInit). contextInit의 하위 8비트가 capset id다
+inline constexpr size_t kContextNameBytes = 64;
+
+struct CtxCreate {
+    CtrlHdr hdr;
+    uint32_t nameLength;
+    uint32_t contextInit;
+    char name[kContextNameBytes];
+};
+static_assert(sizeof(CtxCreate) == 96, "§5.7.6");
+
+// VIRTIO_GPU_CMD_SUBMIT_3D: 뒤에 size바이트의 명령이 이어진다. 사양 본문에 구조체가 없어
+// Linux include/uapi/linux/virtio_gpu.h(BSD)의 virtio_gpu_cmd_submit으로 배치를 확인했다.
+struct CmdSubmit {
+    CtrlHdr hdr;
+    uint32_t size;
+    uint32_t padding;
+};
+static_assert(sizeof(CmdSubmit) == 32, "virtio_gpu_cmd_submit");
 
 // enum virtio_gpu_formats
 enum class Format : uint32_t {

@@ -62,6 +62,9 @@ constexpr const char *ctrlTypeName(uint32_t type)
     case CtrlType::CmdGetCapsetInfo: return "GET_CAPSET_INFO";
     case CtrlType::CmdGetCapset: return "GET_CAPSET";
     case CtrlType::CmdGetEdid: return "GET_EDID";
+    case CtrlType::CmdCtxCreate: return "CTX_CREATE";
+    case CtrlType::CmdCtxDestroy: return "CTX_DESTROY";
+    case CtrlType::CmdSubmit3d: return "SUBMIT_3D";
     case CtrlType::CmdUpdateCursor: return "UPDATE_CURSOR";
     case CtrlType::CmdMoveCursor: return "MOVE_CURSOR";
     case CtrlType::RespOkNodata: return "OK_NODATA";

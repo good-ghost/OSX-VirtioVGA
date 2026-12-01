@@ -103,7 +103,7 @@ VirtioGpuUserClient ── one Context
 
 - The kernel chooses `ctx_id` and `resource_id`. `resource_id` shares the number space with 2D.
 - A resource can be used only by the context that created it. Stage A has no sharing between contexts. QEMU does not check ownership in `CTX_ATTACH_RESOURCE` ("TODO add security" in the source), so **the kernel must prevent it.**
-- Release order: ① refuse new calls ② wake waiters ③ remove user mappings ④ complete `UNMAP_BLOB` ⑤ `CTX_DETACH` → `UNREF` ⑥ `CTX_DESTROY` ⑦ return the window range.
+- Release order: ① refuse new calls, wait up to 3 seconds for pending submissions ② wake waiters ③ remove user mappings ④ complete `UNMAP_BLOB` ⑤ `CTX_DETACH` → `UNREF` ⑥ `CTX_DESTROY` ⑦ return the window range.
 - **③ must come before ④.** If the window is emptied while a mapping remains, the guest reads an empty address. For this reason mappings are not left to `clientMemoryForType`; the kernel creates them and owns the `IOMemoryMap`.
 - When a process dies, `clientDied` cleans up in the same order, outside the workloop.
 
@@ -112,6 +112,8 @@ VirtioGpuUserClient ── one Context
 - Each context has timelines for rings 0 to 63, with 64-bit sequence numbers that grow by one.
 - Requests set `FENCE | INFO_RING_IDX`. A response moves the ring's completed number **only upward**.
 - An error response marks that context `lost`.
+- A context may have 16 submissions pending, so that one context cannot take all 48 command slots.
+- QEMU 10.0.13 reports no error when it cannot create a fence, so a response may never come (checked in the source). Such a context keeps its place and slots after waiting 3 seconds on destruction (Zombie); the display share is not affected. A device reset reclaims them all.
 - `fence_id`, `ctx_id` and `ring_idx` in response headers are not trusted; the values stored in the slot are used.
 
 ## 5. User-space interface

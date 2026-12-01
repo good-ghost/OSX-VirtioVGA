@@ -197,6 +197,7 @@ bool VirtioGpuDevice::start(IOService *provider)
     queryDisplayInfo();
     queryEdid();
     queryCapsets();
+    prepareRender();
     runSelfTest();
     probeContiguousAllocation();
     if (failureInjected(kFailFramebuffer)) {
@@ -453,7 +454,10 @@ bool VirtioGpuDevice::setupQueues()
     }
     for (uint16_t index = 0; index < kQueueCount; ++index) {
         const uint16_t maxSize = mTransport->queueMaxSize(index);
-        const uint16_t size = v::pci::chooseQueueSize(kDesiredQueueSize[index], maxSize);
+        // 큰 controlq는 3D를 협상했을 때만 쓴다 (NFR-015: 꺼져 있으면 0.9.1과 같다).
+        const bool renderQueue = index == v::gpu::kControlQueue && mRenderDecision == v::RenderDecision::Enabled;
+        const uint16_t desired = renderQueue ? kRenderControlQueueSize : kDesiredQueueSize[index];
+        const uint16_t size = v::pci::chooseQueueSize(desired, maxSize);
         if (size == 0) {
             VV_LOG_ERR("gpu: queue %u not available (max %u)", index, maxSize);
             return false;
@@ -574,7 +578,11 @@ void VirtioGpuDevice::handleQueueEvent(unsigned queue)
                 recoverDevice("unknown-completion");
                 return;
             }
-            mGate->commandWakeup(&mSlotEvents[slot]);
+            if (mRenderSubmits[slot].active) {
+                finishRenderSlot(slot);
+            } else {
+                mGate->commandWakeup(&mSlotEvents[slot]);
+            }
         }
     }
 }
@@ -785,6 +793,10 @@ void VirtioGpuDevice::releaseDevice()
         mCommandBuffer->release();
         mCommandBuffer = nullptr;
     }
+    if (mRenderBuffer != nullptr) {
+        mRenderBuffer->release();
+        mRenderBuffer = nullptr;
+    }
     releaseCursor();
     releaseShadow();
 }
@@ -927,6 +939,7 @@ void VirtioGpuDevice::publishCounters()
              mDeviceErrors, mCommandsSent, mCommandTimeouts, mCommandErrors, mRecoveries);
     setProperty("VVEventCounters", summary);
     publishCursor();
+    publishRenderStats();
 }
 
 void VirtioGpuDevice::stop(IOService *provider)

@@ -22,4 +22,10 @@ inline constexpr uint32_t kMaxRequestBytes = kResponseOffset;
 static_assert(sizeof(vv::virtio::gpu::RespEdid) <= kCommandBufferBytes - kResponseOffset,
               "응답 영역이 가장 큰 응답보다 작다");
 
+// 렌더 슬롯의 버퍼 (WI-7.005): 앞 한 page는 화면 슬롯과 같은 요청·응답, 그 뒤가 제출 명령 본문이다.
+inline constexpr uint32_t kMaxRenderSubmitBytes = 64 * 1024;
+inline constexpr uint32_t kRenderSlotBytes = kCommandBufferBytes + kMaxRenderSubmitBytes;
+// 3D를 협상했을 때의 controlq 크기. 화면 몫과 렌더 슬롯이 모두 들어간다.
+inline constexpr uint16_t kRenderControlQueueSize = 256;
+
 } // namespace vv::gpudevice

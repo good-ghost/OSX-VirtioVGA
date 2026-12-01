@@ -37,6 +37,7 @@
 #include "vv/DirtyTiles.hpp"
 #include "vv/DisplayMode.hpp"
 #include "vv/GpuCommand.hpp"
+#include "vv/RenderContexts.hpp"
 #include "vv/VirtioFeatures.hpp"
 #include "vv/VirtioIrq.hpp"
 #include "vv/VirtioPciLayout.hpp"
@@ -99,7 +100,11 @@ public:
 
 private:
     static constexpr unsigned kQueueCount = 2;
-    static constexpr uint32_t kCommandSlotCapacity = 1;
+    static constexpr uint32_t kRenderSlotCount = 48;
+    static constexpr uint32_t kCommandSlotCapacity = 1 + kRenderSlotCount;
+    static constexpr uint32_t kMaxRenderContexts = 16;
+    static constexpr uint32_t kMaxSubmitsPerContext = 16;
+    using RenderContexts = vv::render::RenderContexts<kMaxRenderContexts, kMaxSubmitsPerContext>;
 
     bool bringUpDevice(const char **failureReason);
     // reset부터 FEATURES_OK까지. 장치가 3D 조합을 거절하면 2D로 한 번 더 협상한다 (WI-7.004).
@@ -128,6 +133,25 @@ private:
     void queryCapsets();
     vv::virtio::gpu::CapsetStatus fetchVenusCapset(uint32_t bytes);
     void publishRender();
+
+    // 컨텍스트·제출·fence (WI-7.005, REQ-082, REQ-084). 모두 워크루프 밖에서 부른다.
+    void prepareRender();
+    bool isRenderReady() const;
+    IOReturn createRenderContext(uint32_t *indexOut);
+    // 남은 제출을 잠시 기다린 뒤 장치에서 없앤다. 끝나지 않는 제출이 있으면 자리는 Zombie로 남는다.
+    void destroyRenderContext(uint32_t index);
+    // 명령을 커널 버퍼로 복사해 보내고 순번을 돌려준다. 완료를 기다리지 않는다.
+    IOReturn submitRender(uint32_t index, uint32_t ring, const void *data, uint32_t bytes, uint64_t *sequenceOut);
+    // 순번의 완료를 timeoutMs까지 기다린다. 성공하면 kIOReturnSuccess, 기한이 지나면 kIOReturnTimeout,
+    // 컨텍스트를 잃었으면 kIOReturnAborted.
+    IOReturn waitRender(uint32_t index, uint32_t ring, uint64_t sequence, uint32_t timeoutMs);
+    void finishRenderSlot(uint32_t slot);
+    // 게이트 안에서 action을 부른다.
+    template <typename Action>
+    IOReturn inGate(Action action);
+    void publishRenderStats();
+    // 빈 제출로 컨텍스트·fence 경로를 count번 반복하는 자체 시험 (root, setProperties VVRenderTest).
+    IOReturn runRenderTest(uint32_t count);
     void startTimers();
     void stopTimers();
     void checkStatus();
@@ -151,15 +175,19 @@ private:
 
     // 장치 reset 뒤 기다리던 명령을 모두 버리고 깨운다. 게이트(워크루프) 안에서 부른다.
     void abortCommands();
+    // 슬롯의 명령 버퍼. 렌더 슬롯은 kRenderSlotBytes 크기의 자기 칸을 쓴다.
+    uint8_t *slotMemory(uint32_t slot, uint64_t &deviceAddress) const;
     // 명령 하나를 보내고 완료를 기다린다. 응답을 response에 복사하고 장치가 쓴 길이를 written에 남긴다.
     IOReturn submitCommand(const void *request, uint32_t requestBytes, void *response, uint32_t responseBytes,
-                           uint32_t *written);
+                           uint32_t *written,
+                           vv::virtio::SlotClass slotClass = vv::virtio::SlotClass::Display);
     static IOReturn gatedSubmit(OSObject *owner, void *request, void *response, void *lengths, void *written);
     // 명령을 보내고 응답 길이·type을 검사한다 (WI-2.001). 실패하면 명령 이름·logArg·응답 이름을 로그로 남긴다.
     // 워크루프 스레드에서 부르면 교착되므로 거절한다(kIOReturnNotPermitted). resultOut은 선택.
     IOReturn sendCommand(const void *request, uint32_t requestBytes, void *response, uint32_t responseBytes,
                          vv::virtio::gpu::CtrlType expected, uint32_t logArg,
-                         vv::virtio::gpu::CommandResult *resultOut = nullptr);
+                         vv::virtio::gpu::CommandResult *resultOut = nullptr,
+                         vv::virtio::SlotClass slotClass = vv::virtio::SlotClass::Display);
     // 응답이 헤더(RESP_OK_NODATA)뿐인 명령.
     IOReturn sendNodataCommand(const void *request, uint32_t requestBytes, uint32_t logArg,
                                vv::virtio::gpu::CommandResult *resultOut = nullptr);
@@ -243,7 +271,7 @@ private:
 
     IOCommandGate *mGate = nullptr;
     VVDmaBuffer *mCommandBuffer = nullptr;  // 요청·응답을 담는 장치 공유 메모리
-    // controlq 명령 슬롯 (WI-7.002). 지금은 화면 몫 하나만 쓴다 (2D 명령은 하나씩, REQ-024).
+    // controlq 명령 슬롯 (WI-7.002). 화면 몫은 하나(2D 명령은 하나씩, REQ-024), 나머지는 3D를 켰을 때의 렌더 몫이다.
     vv::virtio::CommandSlots<kCommandSlotCapacity> mSlots;
     // commandSleep/Wakeup의 이벤트 주소로만 쓴다. 값은 의미가 없다.
     uint8_t mSlotEvents[kCommandSlotCapacity] = {};  // 슬롯 하나의 완료·버려짐
@@ -262,6 +290,21 @@ private:
     uint32_t mVenusCapsetBytes = 0;  // 0이면 쓸 수 있는 capset이 없다
     uint32_t mVenusWireVersion = 0;
     uint8_t mVenusCapset[vv::virtio::gpu::kMaxVenusCapsetBytes] = {};
+    // 컨텍스트와 제출 (WI-7.005). 게이트 안에서만 만진다.
+    struct RenderSubmit {
+        bool active = false;  // 완료를 기다리는 주인이 없는(비동기) 제출이다
+        uint32_t context = 0;
+        uint32_t ring = 0;
+        uint64_t sequence = 0;
+    };
+    VVDmaBuffer *mRenderBuffer = nullptr;
+    RenderContexts mContexts;
+    RenderSubmit mRenderSubmits[kCommandSlotCapacity] = {};
+    uint8_t mContextEvents[kMaxRenderContexts] = {};  // commandSleep/Wakeup의 이벤트 주소로만 쓴다
+    uint32_t mRenderSubmitted = 0;
+    uint32_t mRenderCompleted = 0;
+    uint32_t mRenderErrors = 0;
+    volatile SInt32 mRenderTestActive = 0;
 
     IOTimerEventSource *mStatusTimer = nullptr;
     IOTimerEventSource *mPollTimer = nullptr;

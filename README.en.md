@@ -27,7 +27,7 @@ Metal (GPU acceleration) is out of scope. Transparency effects and wallpapers dr
 
 ## Installation
 
-- **New VM**: install with `VirtioVGA-0.9.0.pkg` from GitHub Releases. Follow the steps in [docs/NEW-VM-INSTALL.en.md](docs/NEW-VM-INSTALL.en.md). Install the package, run `opencore-setup.sh` once, then reboot.
+- **New VM**: install with `VirtioVGA-0.9.2.pkg` from GitHub Releases. Follow the steps in [docs/NEW-VM-INSTALL.en.md](docs/NEW-VM-INSTALL.en.md). Install the package, run `opencore-setup.sh` once, then reboot.
 - **Build from source and install/replace** (for development), settings, rollback: [docs/INSTALL.en.md](docs/INSTALL.en.md)
 - **When something goes wrong**: [docs/DEBUGGING.en.md](docs/DEBUGGING.en.md)
 
@@ -73,10 +73,11 @@ The documents directly under `docs/` have English versions (`*.en.md`) in the sa
 | `docs/` | Requirements, plans, installation and debugging documents |
 | `docs/OSX-KVM/` | Example host VM configurations (`mac.sh`, `macOS-libvirt-Sequoia.xml`) |
 
-## Status (2026-11-25, 0.9.0)
+## Status (2026-12-01, 0.9.2)
 
 - P0 to P5 complete, acceptance criteria AC-01 to 09 passed (M3). P6 automatic window-size switching (WI-6.001) complete, multiple monitors (WI-6.002) on hold
 - In 0.9.0 the name changed from Virtio-Video (`VirtioVideo.kext`) to VirtioVGA (`VirtioVGA.kext`), and an installer package was added.
+- 0.9.2 fixed command timeout detection and device recovery ([release notes](packaging/RELEASE-NOTES-0.9.2.md)).
 
 ## License
 

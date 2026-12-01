@@ -74,10 +74,10 @@ If OpenCore is in a separate image (for example `OpenCore.qcow2`), create a snap
 
 ## 3. Download the package
 
-Download `VirtioVGA-0.9.0.pkg` and `VirtioVGA-0.9.0.pkg.sha256` from Releases of the GitHub repository [good-ghost/OSX-VirtioVGA](https://github.com/good-ghost/OSX-VirtioVGA). Verify the downloaded file.
+Download `VirtioVGA-0.9.2.pkg` and `VirtioVGA-0.9.2.pkg.sha256` from Releases of the GitHub repository [good-ghost/OSX-VirtioVGA](https://github.com/good-ghost/OSX-VirtioVGA). Verify the downloaded file.
 
 ```bash
-shasum -a 256 -c VirtioVGA-0.9.0.pkg.sha256
+shasum -a 256 -c VirtioVGA-0.9.2.pkg.sha256
 ```
 
 It must print `OK`. Both files must be in the same folder.
@@ -87,7 +87,7 @@ It must print `OK`. Both files must be in the same folder.
 Installing from the terminal is recommended (it does not go through the signing warning).
 
 ```bash
-sudo installer -pkg VirtioVGA-0.9.0.pkg -target /
+sudo installer -pkg VirtioVGA-0.9.2.pkg -target /
 ```
 
 To install from Finder, right-click the file and choose **Open**. The package installs the following.

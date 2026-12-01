@@ -74,10 +74,10 @@ OpenCore가 별도 이미지(예: `OpenCore.qcow2`)에 있다면 그 이미지�
 
 ## 3. 패키지 내려받기
 
-GitHub 저장소 [good-ghost/OSX-VirtioVGA](https://github.com/good-ghost/OSX-VirtioVGA)의 Releases에서 `VirtioVGA-0.9.0.pkg`와 `VirtioVGA-0.9.0.pkg.sha256`을 내려받습니다. 내려받은 파일이 맞는지 확인합니다.
+GitHub 저장소 [good-ghost/OSX-VirtioVGA](https://github.com/good-ghost/OSX-VirtioVGA)의 Releases에서 `VirtioVGA-0.9.2.pkg`와 `VirtioVGA-0.9.2.pkg.sha256`을 내려받습니다. 내려받은 파일이 맞는지 확인합니다.
 
 ```bash
-shasum -a 256 -c VirtioVGA-0.9.0.pkg.sha256
+shasum -a 256 -c VirtioVGA-0.9.2.pkg.sha256
 ```
 
 `OK`가 나와야 합니다. 두 파일이 같은 폴더에 있어야 합니다.
@@ -87,7 +87,7 @@ shasum -a 256 -c VirtioVGA-0.9.0.pkg.sha256
 터미널에서 설치하는 방법을 권합니다(서명 경고를 거치지 않습니다).
 
 ```bash
-sudo installer -pkg VirtioVGA-0.9.0.pkg -target /
+sudo installer -pkg VirtioVGA-0.9.2.pkg -target /
 ```
 
 Finder에서 설치하려면 파일을 오른쪽 클릭한 뒤 **열기**를 고릅니다. 패키지가 설치하는 것은 다음과 같습니다.

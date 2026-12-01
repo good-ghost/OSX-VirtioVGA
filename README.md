@@ -27,7 +27,7 @@ Metal(GPU 가속)은 범위 밖입니다. 투명 효과와 Metal로 그리는 �
 
 ## 설치
 
-- **새 VM**: GitHub Releases의 `VirtioVGA-0.9.0.pkg`로 설치합니다. 순서는 [docs/NEW-VM-INSTALL.md](docs/NEW-VM-INSTALL.md)를 따라 주세요. 패키지를 설치하고 `opencore-setup.sh`를 한 번 실행한 뒤 재부팅하면 됩니다.
+- **새 VM**: GitHub Releases의 `VirtioVGA-0.9.2.pkg`로 설치합니다. 순서는 [docs/NEW-VM-INSTALL.md](docs/NEW-VM-INSTALL.md)를 따라 주세요. 패키지를 설치하고 `opencore-setup.sh`를 한 번 실행한 뒤 재부팅하면 됩니다.
 - **소스에서 빌드해 설치·교체**(개발용), 설정값, 롤백: [docs/INSTALL.md](docs/INSTALL.md)
 - **문제가 생겼을 때**: [docs/DEBUGGING.md](docs/DEBUGGING.md)
 
@@ -73,10 +73,11 @@ packaging/build-pkg.sh
 | `docs/`             | 요구사항, 계획, 설치·디버깅 문서                             |
 | `docs/OSX-KVM/`     | 호스트 VM 구성 예시 (`mac.sh`, `macOS-libvirt-Sequoia.xml`)   |
 
-## 상태 (2026-11-25, 0.9.0)
+## 상태 (2026-12-01, 0.9.2)
 
 - P0~P5 완료, 인수 기준 AC-01~09 통과(M3). P6의 창 크기 자동 전환(WI-6.001) 완료, 다중 모니터(WI-6.002) 보류
 - 0.9.0에서 이름을 Virtio-Video(`VirtioVideo.kext`)에서 VirtioVGA(`VirtioVGA.kext`)로 바꾸고 설치 패키지를 추가했습니다.
+- 0.9.2에서 명령 시간 초과 감지와 장치 복구를 고쳤습니다([릴리스 노트](packaging/RELEASE-NOTES-0.9.2.md)).
 
 ## 라이선스
 

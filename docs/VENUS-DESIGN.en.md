@@ -117,6 +117,7 @@ VirtioGpuUserClient ── one Context
 - An error response marks that context `lost`.
 - A context may have 16 submissions pending, so that one context cannot take all 48 command slots.
 - QEMU 10.0.13 reports no error when it cannot create a fence, so a response may never come (checked in the source). Such a context keeps its place and slots after waiting 3 seconds on destruction (Zombie); the display share is not affected. A device reset reclaims them all.
+- When something is submitted on a ring with no queue bound, virglrenderer 1.1.0 ends that context's worker process and, shortly after (100 checks, about 1 second at most), returns the remaining fences **as successful** (confirmed in the source and on 0.9.13: host log `submit_fence: invalid ring_idx 1`, `failed to dispatch context op 6`). The guest sees no error, so a successful fence does not mean the work succeeded. The Mesa backend must check through the shared ring status that the worker is alive (WI-8.002).
 - `fence_id`, `ctx_id` and `ring_idx` in response headers are not trusted; the values stored in the slot are used.
 
 ## 5. User-space interface
@@ -210,7 +211,7 @@ Access is allowed only with `vvideo_3d=1`. Stage A limits it to **root or the cu
 | V-05 | Performance effect of the 10 ms fence check | Measure. If large, consider QEMU 11 or later (user decision) |
 | V-06 | Whether the screen stutters because unmap pauses command processing | Screen-kept test. Reduce with a mapping cache |
 | V-07 | Whether negotiating virgl changes the existing 2D path | 2D regression test |
-| V-08 | Whether contexts in use hold up system shutdown | Repeated shutdown test. Watch the kernel stage with a serial log |
+| V-08 | Whether contexts in use hold up system shutdown | 2 macOS restarts with a mapping and a context held finished normally (WI-7.008, confirmed by the user). Repeated shutdown test and serial log remain |
 | V-09 | Display sleep together with 3D work | Repeat AC-09 |
 | V-10 | Whether Mesa Venus builds on macOS | Build test |
 | V-11 | QEMU 10.0.13 does not remove the object of a mapped blob (`blob[number]`) on a device reset or guest reboot, and aborts when the same number is mapped again (checked in the source) | Resource numbers are derived from the time so they do not overlap even across boots (`blobIdSeed`). Normal operation confirmed after 1 `system_reset` with memory mapped (WI-7.008) |

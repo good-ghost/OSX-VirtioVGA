@@ -10,7 +10,7 @@
 //   kill [횟수]     작업 중인 자식을 무작위 시점에 kill -9 (기본 50)
 //   survive         reset을 기다리며 계속 작업하고, 끊기면 다시 연결되는지 본다. 다른 터미널에서 vvctl reset 실행
 //   garbage         해석할 수 없는 명령을 보낸다. 호스트가 그 컨텍스트만 버리고 다른 컨텍스트는 동작하는지 본다
-//   timeout         끝나지 않는 fence를 기다려 시간 초과와 kill -9를 확인 (T-13). 실행마다 명령 슬롯 2개가 reset까지 묶인다
+//   timeout         아직 끝나지 않은 fence를 기다리며 시간 초과와 kill -9를 확인 (T-13)
 //   hold            매핑하고 제출한 채 멈춘다. 다른 터미널에서 kill -9로 끝내 회수되는지 본다
 // 종료 코드: 0 = 통과, 1 = 실패, 2 = 사용법 오류, 3 = 서비스가 없거나 열 수 없음
 #include <IOKit/IOKitLib.h>
@@ -544,7 +544,7 @@ static void *fuzzThread(void *argument)
             in[3] = 0;
         }
         if (shaped && (selector == kVVRenderSubmit || selector == kVVRenderWait) && in[0] < 64) {
-            in[0] = 0;  // 큐가 묶이지 않은 ring의 fence는 호스트가 끝내지 않는다(garbage 시험에서 따로 본다)
+            in[0] = 0;  // 큐가 묶이지 않은 ring에 제출하면 호스트가 그 컨텍스트를 끝내 버린다(timeout 시험에서 따로 본다)
         }
         if (shaped && selector == kVVRenderWait) {
             in[2] = nextRandom(&state) % 20;
@@ -709,7 +709,8 @@ static int runGarbage(io_connect_t c)
 
 static int runTimeout(io_connect_t c)
 {
-    // 큐가 묶이지 않은 ring 1의 fence는 호스트가 끝내지 않는다.
+    // 큐가 묶이지 않은 ring 1에 제출하면 virglrenderer의 작업 프로세스가 끝나고, 프록시는 10 ms 확인을 100번 한 뒤
+    // (약 1초) fence를 성공으로 돌려준다. 따라서 그 전에 시간 초과와 강제 종료를 확인해야 한다.
     uint64_t sequence = 0;
     IOReturn ret = openContext(c);
     check(ret == kIOReturnSuccess, "context", ret);
@@ -721,6 +722,11 @@ static int runTimeout(io_connect_t c)
     printf("wait 500 ms: ret=0x%x after %.0f ms\n", ret, waited * 1000);
     check(ret == kIOReturnTimeout && waited > 0.4 && waited < 2.0, "wait times out", ret);
     fflush(stdout);
+    int ready[2] = {-1, -1};
+    if (pipe(ready) != 0) {
+        check(0, "pipe", kIOReturnError);
+        return 1;
+    }
     const pid_t child = fork();
     if (child == 0) {
         io_connect_t own = IO_OBJECT_NULL;
@@ -729,11 +735,20 @@ static int runTimeout(io_connect_t c)
             submit(own, 1, NULL, 0, &pending) != kIOReturnSuccess) {
             _exit(1);
         }
+        // 아직 끝나지 않았음을 확인한 뒤에만 부모에게 알린다. 끝난 fence면 대기 중 종료를 시험한 것이 아니다.
+        if (waitFence(own, 1, pending, 100) != kIOReturnTimeout || write(ready[1], "r", 1) != 1) {
+            _exit(2);
+        }
         for (;;) {
             waitFence(own, 1, pending, 1000);
         }
     }
-    sleep(2);
+    close(ready[1]);
+    char byte = 0;
+    const ssize_t got = read(ready[0], &byte, 1);
+    close(ready[0]);
+    check(got == 1, "child is waiting on a pending fence", kIOReturnError);
+    usleep(100000);  // 자식이 1000 ms 대기에 들어가 있을 시간. fence가 풀리는 약 1초보다 짧아야 한다
     const double killed = seconds();
     kill(child, SIGKILL);
     int status = 0;
@@ -742,6 +757,9 @@ static int runTimeout(io_connect_t c)
     printf("kill -9 while waiting: ended after %.0f ms\n", ended * 1000);
     // 컨텍스트를 닫으며 남은 제출을 최대 3초 기다린다
     check(WIFSIGNALED(status) && ended < 10.0, "killed while waiting", (IOReturn)status);
+    sleep(2);
+    ret = waitFence(c, 1, sequence, 1000);
+    printf("same fence 2 s later: ret=0x%x (0 = host released it)\n", ret);
     runBasic(2);
     return 0;
 }

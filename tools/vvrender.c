@@ -6,10 +6,17 @@
 //   speed           매핑한 메모리의 쓰기·읽기 속도
 //   limits          연결·blob·창 상한
 //   fork            fork한 자식이 매핑을 물려받는지 (V-04)
+//   fuzz [횟수] [시드]   스레드 4개가 무작위 호출 (기본 10000)
+//   kill [횟수]     작업 중인 자식을 무작위 시점에 kill -9 (기본 50)
+//   survive         reset을 기다리며 계속 작업하고, 끊기면 다시 연결되는지 본다. 다른 터미널에서 vvctl reset 실행
+//   garbage         해석할 수 없는 명령을 보낸다. 호스트가 그 컨텍스트만 버리고 다른 컨텍스트는 동작하는지 본다
+//   timeout         끝나지 않는 fence를 기다려 시간 초과와 kill -9를 확인 (T-13). 실행마다 명령 슬롯 2개가 reset까지 묶인다
 //   hold            매핑하고 제출한 채 멈춘다. 다른 터미널에서 kill -9로 끝내 회수되는지 본다
 // 종료 코드: 0 = 통과, 1 = 실패, 2 = 사용법 오류, 3 = 서비스가 없거나 열 수 없음
 #include <IOKit/IOKitLib.h>
 #include <emmintrin.h>
+#include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <smmintrin.h>
 #include <stdio.h>
@@ -482,12 +489,273 @@ static int runHold(io_connect_t c)
     }
 }
 
+// 무작위 입력. 장치가 해석할 명령 본문은 보내지 않는다(비어 있거나 크기가 잘못된 제출만).
+typedef struct FuzzArgs {
+    io_connect_t connection;
+    uint32_t seed;
+    long count;
+    unsigned long accepted;
+} FuzzArgs;
+
+static uint32_t nextRandom(uint32_t *state)
+{
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    return *state;
+}
+
+static uint64_t randomScalar(uint32_t *state, const uint64_t *recent)
+{
+    switch (nextRandom(state) % 8) {
+    case 0: return 0;
+    case 1: return nextRandom(state) % 8;
+    case 2: return (uint64_t)nextRandom(state) << 32 | nextRandom(state);
+    case 3: return UINT64_MAX - nextRandom(state) % 4096;
+    case 4: return (uint64_t)kPage * (nextRandom(state) % 64);
+    case 5: return 1ull << (nextRandom(state) % 64);
+    default: return recent[nextRandom(state) % 16];  // 유효했던 값을 섞어 깊은 경로까지 들어가게 한다
+    }
+}
+
+static void *fuzzThread(void *argument)
+{
+    FuzzArgs *args = argument;
+    uint32_t state = args->seed;
+    uint64_t recent[16] = {1, 2, 4, kPage, 1, 0};
+    static const uint8_t zeros[8192];
+    for (long i = 0; i < args->count; ++i) {
+        const uint32_t selector = nextRandom(&state) % (kVVRenderSelectorCount + 2);
+        uint64_t in[16];
+        uint64_t out[16] = {0};
+        uint8_t structOut[4096];
+        static const uint32_t expectedIn[] = {0, 2, 1, 4, 1, 1, 1, 3};
+        static const uint32_t expectedOut[] = {0, 0, 0, 2, 3, 0, 1, 0};
+        const int shaped = selector < kVVRenderSelectorCount && nextRandom(&state) % 8 != 0;
+        uint32_t inCount = shaped ? expectedIn[selector] : nextRandom(&state) % 17;
+        uint32_t outCount = shaped ? expectedOut[selector] : nextRandom(&state) % 17;
+        for (uint32_t s = 0; s < inCount; ++s) {
+            in[s] = randomScalar(&state, recent);
+        }
+        if (shaped && selector == kVVRenderAllocBlob && nextRandom(&state) % 2 == 0) {
+            in[0] = kVVRenderBlobHost3d;
+            in[1] = kVVRenderBlobMappable;
+            in[2] = kPage * (1 + nextRandom(&state) % 16);
+            in[3] = 0;
+        }
+        if (shaped && (selector == kVVRenderSubmit || selector == kVVRenderWait) && in[0] < 64) {
+            in[0] = 0;  // 큐가 묶이지 않은 ring의 fence는 호스트가 끝내지 않는다(garbage 시험에서 따로 본다)
+        }
+        if (shaped && selector == kVVRenderWait) {
+            in[2] = nextRandom(&state) % 20;
+        }
+        size_t structIn = 0;
+        if (selector == kVVRenderSubmit && nextRandom(&state) % 2 == 0) {
+            structIn = 1 + 4 * (nextRandom(&state) % 2000);  // 4의 배수가 아니라 항상 거절된다
+        } else if (!shaped) {
+            structIn = nextRandom(&state) % sizeof(zeros) | 1;
+        }
+        size_t structOutSize = selector == kVVRenderQueryDevice && shaped ? sizeof(VVRenderDeviceInfo)
+                               : selector == kVVRenderReadCapset          ? nextRandom(&state) % sizeof(structOut)
+                               : shaped                                   ? 0
+                                                                          : nextRandom(&state) % sizeof(structOut);
+        const IOReturn ret = IOConnectCallMethod(args->connection, selector, in, inCount, structIn != 0 ? zeros : NULL,
+                                                 structIn, out, &outCount, structOutSize != 0 ? structOut : NULL,
+                                                 &structOutSize);
+        if (ret == kIOReturnSuccess) {
+            ++args->accepted;
+            for (uint32_t o = 0; o < outCount; ++o) {
+                recent[nextRandom(&state) % 16] = out[o];
+            }
+        }
+    }
+    return NULL;
+}
+
+static int runFuzz(io_connect_t c, long count, uint32_t seed)
+{
+    enum { kThreads = 4 };
+    pthread_t threads[kThreads];
+    FuzzArgs args[kThreads];
+    printf("seed=%u\n", seed);
+    fflush(stdout);
+    const IOReturn opened = openContext(c);
+    check(opened == kIOReturnSuccess, "context", opened);
+    for (int i = 0; i < kThreads; ++i) {
+        args[i] = (FuzzArgs){c, (seed + 1) * 2654435761u + (uint32_t)i * 40503u + 1, count / kThreads, 0};
+        pthread_create(&threads[i], NULL, fuzzThread, &args[i]);
+    }
+    unsigned long accepted = 0;
+    for (int i = 0; i < kThreads; ++i) {
+        pthread_join(threads[i], NULL);
+        accepted += args[i].accepted;
+    }
+    // 무작위 호출 뒤에도 새 연결은 정상이어야 한다
+    runBasic(2);
+    printf("calls=%ld accepted=%lu\n", count / kThreads * kThreads, accepted);
+    return 0;
+}
+
+static int runKill(long count)
+{
+    for (long i = 0; i < count; ++i) {
+        fflush(stdout);
+        const pid_t child = fork();
+        if (child == 0) {
+            runBasic(1000000);
+            _exit(gFailures != 0 ? 1 : 0);
+        }
+        usleep((useconds_t)(1000 + (unsigned)rand() % 200000));
+        kill(child, SIGKILL);
+        int status = 0;
+        waitpid(child, &status, 0);
+        check(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL, "child state", (IOReturn)status);
+    }
+    sleep(1);
+    runBasic(2);
+    return 0;
+}
+
+static sigjmp_buf gFault;
+
+static void onFault(int signalNumber)
+{
+    siglongjmp(gFault, signalNumber);
+}
+
+static int runSurvive(void)
+{
+    signal(SIGSEGV, onFault);
+    signal(SIGBUS, onFault);
+    io_connect_t c = IO_OBJECT_NULL;
+    IOReturn ret = openService(&c);
+    check(ret == kIOReturnSuccess, "open", ret);
+    ret = openContext(c);
+    check(ret == kIOReturnSuccess, "context", ret);
+    uint64_t handle = 0;
+    uint64_t map[3] = {0};
+    ret = allocBlob(c, kVVRenderBlobMappable, kTestBytes, 0, &handle);
+    check(ret == kIOReturnSuccess, "alloc", ret);
+    ret = mapBlob(c, handle, map);
+    check(ret == kIOReturnSuccess, "map", ret);
+    if (gFailures != 0) {
+        return 1;
+    }
+    printf("ready pid=%d: run 'vvctl reset 1' or 'vvctl reset 2' within 60 s\n", getpid());
+    fflush(stdout);
+    const double started = seconds();
+    volatile unsigned long rounds = 0;
+    const int fault = sigsetjmp(gFault, 1);
+    if (fault == 0) {
+        while (seconds() - started < 60) {
+            volatile uint32_t *memory = (volatile uint32_t *)map[0];
+            for (uint32_t w = 0; w < 1024; ++w) {
+                memory[w] = w;
+            }
+            uint64_t sequence = 0;
+            ret = submit(c, 0, NULL, 0, &sequence);
+            if (ret != kIOReturnSuccess) {
+                break;
+            }
+            // 외부 reset은 드라이버가 알아채기까지 몇 초 걸린다. 그동안은 시간 초과가 정상이다.
+            for (int tries = 0; tries < 8; ++tries) {
+                ret = waitFence(c, 0, sequence, 1000);
+                if (ret != kIOReturnTimeout) {
+                    break;
+                }
+            }
+            if (ret != kIOReturnSuccess) {
+                break;
+            }
+            ++rounds;
+        }
+        printf("stopped after %lu rounds: ret=0x%x\n", rounds, ret);
+        check(ret == kIOReturnAborted || ret == kIOReturnNotReady, "lost context reported", ret);
+    } else {
+        printf("stopped after %lu rounds: signal %d (mapping revoked)\n", rounds, fault);
+    }
+    // 잃은 컨텍스트의 호출은 모두 오류여야 하고, 닫고 나면 새 연결이 동작해야 한다
+    uint64_t ignored = 0;
+    sleep(4);
+    ret = submit(c, 0, NULL, 0, &ignored);
+    check(ret == kIOReturnAborted, "submit on lost context", ret);
+    ret = allocBlob(c, kVVRenderBlobMappable, kPage, 0, &ignored);
+    check(ret == kIOReturnAborted, "alloc on lost context", ret);
+    ret = mapBlob(c, handle, map);
+    check(ret != kIOReturnSuccess, "map on lost context", ret);
+    ret = freeBlob(c, handle);
+    check(ret == kIOReturnSuccess, "free on lost context", ret);
+    IOServiceClose(c);
+    runBasic(3);
+    return 0;
+}
+
+static int runGarbage(io_connect_t c)
+{
+    uint32_t words[256];
+    uint64_t sequence = 0;
+    for (uint32_t i = 0; i < 256; ++i) {
+        words[i] = 0xdeadbeefu + i;
+    }
+    IOReturn ret = openContext(c);
+    check(ret == kIOReturnSuccess, "context", ret);
+    ret = submit(c, 0, words, sizeof(words), &sequence);
+    printf("submit ret=0x%x\n", ret);
+    const IOReturn waited = waitFence(c, 0, sequence, 1000);
+    printf("wait ret=0x%x (0 = fence signaled, 0x%x = timeout)\n", waited, kIOReturnTimeout);
+    runBasic(3);
+    return 0;
+}
+
+static int runTimeout(io_connect_t c)
+{
+    // 큐가 묶이지 않은 ring 1의 fence는 호스트가 끝내지 않는다.
+    uint64_t sequence = 0;
+    IOReturn ret = openContext(c);
+    check(ret == kIOReturnSuccess, "context", ret);
+    ret = submit(c, 1, NULL, 0, &sequence);
+    check(ret == kIOReturnSuccess, "submit", ret);
+    const double started = seconds();
+    ret = waitFence(c, 1, sequence, 500);
+    const double waited = seconds() - started;
+    printf("wait 500 ms: ret=0x%x after %.0f ms\n", ret, waited * 1000);
+    check(ret == kIOReturnTimeout && waited > 0.4 && waited < 2.0, "wait times out", ret);
+    fflush(stdout);
+    const pid_t child = fork();
+    if (child == 0) {
+        io_connect_t own = IO_OBJECT_NULL;
+        uint64_t pending = 0;
+        if (openService(&own) != kIOReturnSuccess || openContext(own) != kIOReturnSuccess ||
+            submit(own, 1, NULL, 0, &pending) != kIOReturnSuccess) {
+            _exit(1);
+        }
+        for (;;) {
+            waitFence(own, 1, pending, 1000);
+        }
+    }
+    sleep(2);
+    const double killed = seconds();
+    kill(child, SIGKILL);
+    int status = 0;
+    waitpid(child, &status, 0);
+    const double ended = seconds() - killed;
+    printf("kill -9 while waiting: ended after %.0f ms\n", ended * 1000);
+    // 컨텍스트를 닫으며 남은 제출을 최대 3초 기다린다
+    check(WIFSIGNALED(status) && ended < 10.0, "killed while waiting", (IOReturn)status);
+    runBasic(2);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *command = argc > 1 ? argv[1] : "";
     const long count = argc > 2 ? strtol(argv[2], NULL, 10) : 10;
     if (strcmp(command, "basic") == 0 && count > 0) {
         runBasic(count);
+    } else if (strcmp(command, "kill") == 0) {
+        runKill(argc > 2 ? count : 50);
+    } else if (strcmp(command, "survive") == 0) {
+        runSurvive();
     } else {
         io_connect_t c = IO_OBJECT_NULL;
         const IOReturn ret = openService(&c);
@@ -505,10 +773,16 @@ int main(int argc, char **argv)
             runLimits(c);
         } else if (strcmp(command, "fork") == 0) {
             runFork(c);
+        } else if (strcmp(command, "fuzz") == 0) {
+            runFuzz(c, argc > 2 ? count : 10000, argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 10) : (uint32_t)time(NULL));
+        } else if (strcmp(command, "timeout") == 0) {
+            runTimeout(c);
+        } else if (strcmp(command, "garbage") == 0) {
+            runGarbage(c);
         } else if (strcmp(command, "hold") == 0) {
             runHold(c);
         } else {
-            fprintf(stderr, "usage: vvrender info|basic [count]|bounds|speed|limits|fork|hold\n");
+            fprintf(stderr, "usage: vvrender info|basic [count]|bounds|speed|limits|fork|fuzz [count] [seed]|kill [count]|survive|garbage|timeout|hold\n");
             IOServiceClose(c);
             return 2;
         }

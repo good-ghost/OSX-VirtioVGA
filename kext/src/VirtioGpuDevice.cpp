@@ -69,6 +69,8 @@ constexpr uint32_t kDisplayQueryDrainMs = 3000;
 constexpr uint32_t kDrainPollMs = 1;
 
 
+constexpr uint64_t kNanosecondsPerMillisecond = 1000000;
+
 static_assert(v::gpu::kControlQueue == 0 && v::gpu::kCursorQueue == 1, "mQueues 배열 순서");
 
 uint32_t high32(uint64_t value)
@@ -316,14 +318,22 @@ void VirtioGpuDevice::recoverDevice(const char *reason)
     if (mGivenUp || mTransport == nullptr) {
         return;
     }
-    if (!v::mayRecover(mRecoveries)) {
+    uint64_t uptimeTicks = 0;
+    uint64_t uptimeNs = 0;
+    clock_get_uptime(&uptimeTicks);
+    absolutetime_to_nanoseconds(uptimeTicks, &uptimeNs);
+    const uint64_t nowMs = uptimeNs / kNanosecondsPerMillisecond;
+    mRecentRecoveries = v::recentRecoveries(mRecentRecoveries, nowMs - mLastRecoveryMs);
+    if (!v::mayRecover(mRecentRecoveries)) {
         giveUpDevice("recovery-limit");
         return;
     }
+    mLastRecoveryMs = nowMs;
+    ++mRecentRecoveries;
     ++mRecoveries;
     setProperty("VVRecoveries", mRecoveries, 32);
     setProperty("VVLastRecoveryReason", reason);
-    VV_LOG_ERR("gpu: recovering device (%s), attempt %u/%u", reason, mRecoveries, v::kMaxRecoveries);
+    VV_LOG_ERR("gpu: recovering device (%s), attempt %u/%u", reason, mRecentRecoveries, v::kMaxRecoveries);
 
     // 장치가 reset되면 blob의 호스트 메모리가 창에서 사라질 수 있다. task가 빈 주소를 읽지 않도록 매핑부터 없앤다.
     revokeBlobMappings();

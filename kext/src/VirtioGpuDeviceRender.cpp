@@ -295,12 +295,9 @@ IOReturn VirtioGpuDevice::submitRender(uint32_t index, uint32_t ring, const void
             if (mContexts.hasRoom(index) && (slot = mSlots.acquire(v::SlotClass::Render)) != v::kNoSlot) {
                 break;
             }
-            const IOReturn slept = mGate->commandSleep(&mSlotFreed, deadline, THREAD_ABORTSAFE);
-            if (slept == kIOReturnTimeout) {
+            // 기한이 지났거나 신호로 끊겼으면 다시 시도하라고 알린다. 프로세스가 끝나는 중이면 호출에서 돌아가 끝난다.
+            if (mGate->commandSleep(&mSlotFreed, deadline, THREAD_ABORTSAFE) != THREAD_AWAKENED) {
                 return kIOReturnBusy;
-            }
-            if (slept == kIOReturnAborted) {
-                return kIOReturnAborted;
             }
         }
         auto giveBack = [this, slot]() {
@@ -397,11 +394,8 @@ IOReturn VirtioGpuDevice::waitRender(uint32_t index, uint32_t ring, uint64_t seq
             if (expired || bounded == 0) {
                 return kIOReturnTimeout;
             }
-            const IOReturn slept = mGate->commandSleep(&mContextEvents[index], deadline, THREAD_ABORTSAFE);
-            if (slept == kIOReturnAborted) {
-                return kIOReturnAborted;
-            }
-            expired = slept == kIOReturnTimeout;  // 기한이 지난 순간에 끝났을 수 있으니 한 번 더 본다
+            // 기한이 지났거나 신호로 끊겼으면, 그 순간에 끝났을 수 있으니 한 번 더 보고 시간 초과로 돌려준다.
+            expired = mGate->commandSleep(&mContextEvents[index], deadline, THREAD_ABORTSAFE) != THREAD_AWAKENED;
         }
     });
 }
@@ -420,6 +414,27 @@ void VirtioGpuDevice::publishRenderStats()
              mBlobs.count(vv::render::BlobState::Mapped), mBlobs.count(vv::render::BlobState::Stuck),
              mWindow.usedBytes(), mWindow.size());
     setProperty("VVRenderStats", summary);
+}
+
+IOReturn VirtioGpuDevice::runResetTest(uint32_t kind)
+{
+    constexpr uint32_t kExternalReset = 1;
+    constexpr uint32_t kDriverRecovery = 2;
+    if (kind != kExternalReset && kind != kDriverRecovery) {
+        return kIOReturnBadArgument;
+    }
+    return inGate([this, kind]() -> IOReturn {
+        if (mTransport == nullptr || mGivenUp || !v::mayRecover(mRecentRecoveries)) {
+            return kIOReturnNotReady;  // 한도를 넘으면 화면을 잃으므로 시험하지 않는다
+        }
+        VV_LOG_INFO("gpu: test: reset requested (%s)", kind == kExternalReset ? "external" : "recovery");
+        if (kind == kExternalReset) {
+            mTransport->reset();  // 상태 감시가 잃은 것을 알아채고 복구한다
+        } else {
+            recoverDevice("test");
+        }
+        return kIOReturnSuccess;
+    });
 }
 
 IOReturn VirtioGpuDevice::runRenderTest(uint32_t count)

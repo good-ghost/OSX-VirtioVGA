@@ -1,5 +1,6 @@
 // VirtioGpuDevice 설정을 실행 중에 바꾸는 측정용 도구 (WI-4.004).
 // 사용법: vvctl dirty <0|1> [tile]
+//        vvctl reset <1|2>          (WI-7.008 시험: 1 = 외부 reset 흉내, 2 = 드라이버 복구. 부팅당 3회까지)
 //        vvctl blob-test <횟수>     (WI-7.006, vvideo_3d=1일 때. 결과는 VVBlobTest 속성)
 //        vvctl render-test <횟수>   (WI-7.005, vvideo_3d=1일 때. 결과는 VVRenderTest 속성)
 // 드라이버는 root의 요청만 받는다 (VirtioGpuDevice::setProperties, kIOClientPrivilegeAdministrator).
@@ -12,7 +13,7 @@
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: vvctl dirty <0|1> [tile]\n       vvctl render-test|blob-test <count>\n");
+    fprintf(stderr, "usage: vvctl dirty <0|1> [tile]\n       vvctl render-test|blob-test <count>\n       vvctl reset <1|2>\n");
     return 2;
 }
 
@@ -54,7 +55,8 @@ int main(int argc, char **argv)
     long enabled = 0;
     long tile = 0;
     const int blobTest = argc == 3 && strcmp(argv[1], "blob-test") == 0;
-    const int renderTest = blobTest || (argc == 3 && strcmp(argv[1], "render-test") == 0);
+    const int resetTest = argc == 3 && strcmp(argv[1], "reset") == 0;
+    const int renderTest = blobTest || resetTest || (argc == 3 && strcmp(argv[1], "render-test") == 0);
     if (renderTest) {
         if (!parseUnsigned(argv[2], &enabled) || enabled == 0 || enabled > INT32_MAX) {
             return usage();
@@ -74,7 +76,7 @@ int main(int argc, char **argv)
                                                             &kCFTypeDictionaryValueCallBacks);
     int enabledValue = (int)enabled;
     CFNumberRef enabledNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &enabledValue);
-    CFDictionarySetValue(dict, blobTest ? CFSTR("VVBlobTest") : renderTest ? CFSTR("VVRenderTest") : CFSTR("VVDirtyFlush"), enabledNumber);
+    CFDictionarySetValue(dict, resetTest ? CFSTR("VVTestReset") : blobTest ? CFSTR("VVBlobTest") : renderTest ? CFSTR("VVRenderTest") : CFSTR("VVDirtyFlush"), enabledNumber);
     CFRelease(enabledNumber);
     if (tile != 0) {
         int tileValue = (int)tile;

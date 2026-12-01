@@ -32,6 +32,7 @@ constexpr const char *kDirtyProperty = "VVDirtyFlush";
 constexpr const char *kDirtyTileProperty = "VVDirtyTile";
 // 3D 자체 시험 (WI-7.005, VirtioGpuDeviceRender.cpp)
 constexpr const char *kRenderTestProperty = "VVRenderTest";
+constexpr const char *kResetTestProperty = "VVTestReset";  // VirtioGpuDeviceRender.cpp (WI-7.008)
 constexpr const char *kBlobTestProperty = "VVBlobTest";  // VirtioGpuDeviceBlob.cpp (WI-7.006)
 constexpr const char *kDirtyBootArg = "vvideo_dirty";
 constexpr const char *kDirtyTileBootArg = "vvideo_dirty_tile";
@@ -103,6 +104,13 @@ IOReturn VirtioGpuDevice::setProperties(OSObject *properties)
             return kIOReturnBadArgument;
         }
         return runRenderTest(count);
+    }
+    if (OSObject *object = dict->getObject(kResetTestProperty)) {
+        uint32_t kind = 0;
+        if (!readNumber(object, &kind)) {
+            return kIOReturnBadArgument;
+        }
+        return runResetTest(kind);
     }
     if (OSObject *object = dict->getObject(kBlobTestProperty)) {
         uint32_t count = 0;

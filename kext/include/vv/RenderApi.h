@@ -26,10 +26,11 @@ enum VVRenderSelector {
     kVVRenderMapBlob = 4,
     /* scalar 입력: 핸들. 매핑돼 있으면 먼저 해제한다 */
     kVVRenderFreeBlob = 5,
-    /* scalar 입력: ring. struct 입력: 명령(4바이트의 배수, 비어도 된다). scalar 출력: 순번 */
+    /* scalar 입력: ring. struct 입력: 명령(4바이트의 배수, 비어도 된다). scalar 출력: 순번.
+     * 걸어 둔 제출이 많거나 신호로 끊기면 kIOReturnBusy이니 다시 시도한다 */
     kVVRenderSubmit = 6,
     /* scalar 입력: ring, 순번, 시간(ms, 최대 1000). 끝났으면 kIOReturnSuccess, 아직이면 kIOReturnTimeout,
-     * 컨텍스트를 잃었으면 kIOReturnAborted */
+     * 컨텍스트를 잃었으면 kIOReturnAborted. 신호로 끊겨도 kIOReturnTimeout이니 다시 기다린다 */
     kVVRenderWait = 7,
     kVVRenderSelectorCount
 };

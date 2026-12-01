@@ -78,7 +78,7 @@ The single command buffer becomes a **slot pool**. A slot has request and respon
 
 | Kind | Timeout handling |
 | ---- | ---------------- |
-| 2D commands, 3D control commands without a fence | Recovery after 1 second as now. UNMAP and UNREF pause command processing, so they get a separate limit (starting at 5 seconds) |
+| 2D commands, 3D control commands without a fence | After 1 second the ring is checked directly and the wait is repeated once, then recovery (T-13). UNMAP and UNREF pause command processing, so they get a separate limit (starting at 5 seconds) |
 | Fenced `SUBMIT_3D` | **Does not reset the device.** Only the waiter gets a timeout |
 
 While an UNMAP or UNREF is in progress, the 1-second limit of 2D commands is paused too, because a late transfer queued behind it is not a fault.
@@ -213,5 +213,5 @@ Access is allowed only with `vvideo_3d=1`. Stage A limits it to **root or the cu
 | V-08 | Whether contexts in use hold up system shutdown | Repeated shutdown test. Watch the kernel stage with a serial log |
 | V-09 | Display sleep together with 3D work | Repeat AC-09 |
 | V-10 | Whether Mesa Venus builds on macOS | Build test |
-| V-11 | QEMU 10.0.13 does not remove the object of a mapped blob (`blob[number]`) on a device reset or guest reboot, and aborts when the same number is mapped again (checked in the source) | Resource numbers are derived from the time so they do not overlap even across boots (`blobIdSeed`). Repeated reset and reboot test (WI-7.008) |
+| V-11 | QEMU 10.0.13 does not remove the object of a mapped blob (`blob[number]`) on a device reset or guest reboot, and aborts when the same number is mapped again (checked in the source) | Resource numbers are derived from the time so they do not overlap even across boots (`blobIdSeed`). Normal operation confirmed after 1 `system_reset` with memory mapped (WI-7.008) |
 | V-12 | Program mappings are removed on a device reset, so a program using that memory may end with an error | WI-7.008. Chosen to keep the VM from stopping on an access to an empty address |

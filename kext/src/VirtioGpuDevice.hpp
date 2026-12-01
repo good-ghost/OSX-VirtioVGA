@@ -125,6 +125,8 @@ private:
     void releaseQueues();
     static void deferredDisplayQuery(thread_call_param_t owner, thread_call_param_t);
     static void testResetFired(OSObject *owner, IOTimerEventSource *sender);
+    // 실행 중 reset 시험 (WI-7.008, root, setProperties VVTestReset). 1 = 외부 reset 흉내, 2 = 드라이버가 스스로 복구.
+    IOReturn runResetTest(uint32_t kind);
     bool prepareInterrupts();
     bool prepareMsix();
     bool prepareIntx();
@@ -154,7 +156,7 @@ private:
     // 명령을 커널 버퍼로 복사해 보내고 순번을 돌려준다. 완료를 기다리지 않는다.
     IOReturn submitRender(uint32_t index, uint32_t ring, const void *data, uint32_t bytes, uint64_t *sequenceOut);
     // 순번의 완료를 timeoutMs까지 기다린다. 성공하면 kIOReturnSuccess, 기한이 지나면 kIOReturnTimeout,
-    // 컨텍스트를 잃었으면 kIOReturnAborted.
+    // 컨텍스트를 잃었으면 kIOReturnAborted. 신호로 끊겨도 kIOReturnTimeout이므로 부른 쪽이 다시 기다린다.
     IOReturn waitRender(uint32_t index, uint32_t ring, uint64_t sequence, uint32_t timeoutMs);
     void finishRenderSlot(uint32_t slot);
     // 게이트 안에서 action을 부른다.
@@ -423,7 +425,9 @@ private:
     thread_call_t mFramebufferMatchCall = nullptr;
     IOService *mFramebufferClient = nullptr;  // retain하지 않는다 (프레임버퍼가 stop에서 떼어 낸다)
     bool mStopping = false;
-    uint32_t mRecoveries = 0;
+    uint32_t mRecoveries = 0;        // 부팅 뒤 전체 (resource·컨텍스트를 잃었는지 가리는 번호로도 쓴다)
+    uint32_t mRecentRecoveries = 0;  // 짧은 동안 되풀이된 횟수
+    uint64_t mLastRecoveryMs = 0;
     bool mGivenUp = false;
     uint8_t mExpectedStatus = 0;
     uint32_t mStatusChecks = 0;

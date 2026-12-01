@@ -23,7 +23,6 @@ using namespace vv::gpudevice;
 constexpr uint32_t kAllowedBlobFlags = v::gpu::kBlobFlagMappable | v::gpu::kBlobFlagShareable;
 // 매핑하지 않는 GPU 메모리까지 생각한 한도. 매핑할 수 있는 크기는 창의 절반(windowQuota)이 따로 막는다.
 constexpr uint64_t kMaxBlobBytes = uint64_t{1} << 36;
-constexpr uint32_t kWindowQuotaDivisor = 2;
 // 다른 작업(매핑 중 등)이 끝나기를 기다리는 한도와 간격.
 constexpr uint32_t kBlobReleaseWaitMs = kBlobMapTimeoutMs + 1000;
 constexpr uint32_t kBlobReleasePollMs = 5;

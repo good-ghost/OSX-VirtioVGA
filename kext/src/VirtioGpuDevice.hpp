@@ -39,6 +39,7 @@
 #include "vv/DisplayMode.hpp"
 #include "vv/GpuCommand.hpp"
 #include "vv/RangeAllocator.hpp"
+#include "vv/RenderApi.h"
 #include "vv/RenderContexts.hpp"
 #include "vv/VirtioFeatures.hpp"
 #include "vv/VirtioIrq.hpp"
@@ -52,6 +53,7 @@ class IOPCIDevice;
 class IOTimerEventSource;
 class IOWorkLoop;
 class VirtioPciTransport;
+class VirtioGpuRender;
 class VirtioQueue;
 class VVDmaBuffer;
 
@@ -101,7 +103,13 @@ public:
     // 프레임버퍼 클래스가 붙거나(attached=true) 떨어질 때 알린다 (takeover 확인용).
     void framebufferAttached(IOService *framebuffer, bool attached);
 
+    // 사용자 공간 인터페이스(VirtioGpuUserClient)가 쓴다 (WI-7.007). 나머지 3D 동작은 아래 private에 있다.
+    void describeRender(VVRenderDeviceInfo *info);
+    IOReturn readVenusCapset(uint32_t id, uint32_t version, void *out, uint32_t *bytes);
+
 private:
+    friend class VirtioGpuUserClient;
+
     static constexpr unsigned kQueueCount = 2;
     static constexpr uint32_t kRenderSlotCount = 48;
     static constexpr uint32_t kCommandSlotCapacity = 1 + kRenderSlotCount;
@@ -326,6 +334,7 @@ private:
         uint32_t ring = 0;
         uint64_t sequence = 0;
     };
+    VirtioGpuRender *mRenderService = nullptr;  // 3D 준비가 끝나면 등록한다
     VVDmaBuffer *mRenderBuffer = nullptr;
     RenderContexts mContexts;
     RenderSubmit mRenderSubmits[kCommandSlotCapacity] = {};

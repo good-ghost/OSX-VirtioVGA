@@ -129,10 +129,12 @@ VirtioGpuUserClient ── Context 1개
 | `ReadCapset` | capset id, 버전 | capset 바이트 |
 | `OpenContext` | capset id | - (연결당 1회, id는 Venus만) |
 | `AllocBlob` | 종류, 플래그, 크기, blob id | 핸들, `resource_id` |
-| `MapBlob` | 핸들 | 주소, 크기, 캐시 속성 |
+| `MapBlob` | 핸들 | 주소, 크기, 실제 캐시 속성 |
 | `FreeBlob` | 핸들 | - |
 | `Submit` | ring, 명령 바이트 | 순번 |
 | `Wait` | ring, 순번, 시간 | 완료 여부 |
+
+서비스 `VirtioGpuRender`는 3D 준비가 끝났을 때만 등록합니다. 호출 번호와 구조체는 `kext/include/vv/RenderApi.h`(C 헤더)에 있습니다.
 
 `resource_id`는 Venus 명령 안에 들어가므로 돌려주지만, 호출 인자로는 연결 안에서만 유효한 **핸들**만 받습니다.
 
@@ -155,7 +157,7 @@ VirtioGpuUserClient ── Context 1개
 - Mesa에 macOS용 렌더러 백엔드(`vn_renderer` 구현)를 추가합니다. Linux용 `vn_renderer_virtgpu.c`가 하던 일을 §5 호출로 바꿉니다.
 - timeline 동기화는 Linux의 syncobj 대신 프로세스 안 객체와 `Wait`로 만듭니다.
 - dma-buf, sync_file 내보내기는 지원하지 않는다고 보고합니다.
-- 매핑이 write-combine이므로 명령 링의 꼬리를 갱신하기 전에 `sfence`를 넣고, HOST_CACHED 메모리를 제공하지 않는 것으로 보고합니다. 해제가 느리므로(T-12) 공유 메모리를 재사용합니다.
+- 매핑이 write-combine이므로 명령 링의 꼬리를 갱신하기 전에 `sfence`를 넣고, HOST_CACHED 메모리를 제공하지 않는 것으로 보고합니다. 해제가 느리므로(T-12) 공유 메모리를 재사용합니다. 백엔드가 매핑한 메모리를 읽을 때는 streaming load를 씁니다(일반 읽기보다 20배 이상 빠름, WI-7.007 실측).
 - **WSI(창에 그리기)는 처음에 넣지 않습니다.** 오프스크린 렌더링 결과를 읽어 확인합니다. 창 표시는 CPU로 복사하는 시험 프로그램만 둡니다.
 - 빌드에 Meson·Ninja 등이 필요합니다. 현재 게스트에는 Meson·Ninja·CMake가 없습니다.
 - Mesa 버전을 고정하고 패치를 별도 폴더에 둡니다. 저장소에 Mesa 소스를 넣지 않습니다.
@@ -204,7 +206,7 @@ VirtioGpuUserClient ── Context 1개
 | V-01 | OVMF·macOS가 hostmem 64비트 BAR를 배정하는지 | **해결(WI-7.001, 256 MiB).** 더 큰 창은 미확인 |
 | V-02 | MSI-X BAR가 옮겨져도 Apple 전송 드라이버와 공존하고 인터럽트가 오는지 | **해결(WI-7.001).** 공존·인터럽트 정상 |
 | V-03 | KVM에서 macOS의 캐시 속성이 호스트 매핑과 맞는지 | 게스트 안의 쓰기·읽기 일치는 확인(WI-7.006). cached 매핑은 XNU에서 불가능해 write-combine 사용(WI-7.006b). 호스트가 쓴 내용과의 일관성은 공유 링으로 확인(WI-8.002) |
-| V-04 | 매핑을 해제한 뒤 남은 접근이나 fork한 자식의 매핑이 어떻게 되는지 | 전용 시험 |
+| V-04 | 매핑을 해제한 뒤 남은 접근이나 fork한 자식의 매핑이 어떻게 되는지 | **해결(WI-7.007).** 자식은 매핑을 물려받지 않음. 해제 뒤 접근은 매핑이 없어 SIGSEGV |
 | V-05 | fence 10 ms 확인 주기가 성능에 주는 영향 | 측정. 크면 QEMU 11 이상 검토(사용자 결정) |
 | V-06 | unmap 중 명령 처리가 멈춰 화면이 끊기는지 | 화면 유지 시험. 매핑 캐시로 줄임 |
 | V-07 | virgl 협상이 기존 2D 경로를 바꾸는지 | 2D 회귀 시험 |

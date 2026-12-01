@@ -129,10 +129,12 @@ VirtioGpuUserClient ── one Context
 | `ReadCapset` | capset id, version | capset bytes |
 | `OpenContext` | capset id | - (once per connection, Venus only) |
 | `AllocBlob` | kind, flags, size, blob id | handle, `resource_id` |
-| `MapBlob` | handle | address, size, caching attribute |
+| `MapBlob` | handle | address, size, actual caching attribute |
 | `FreeBlob` | handle | - |
 | `Submit` | ring, command bytes | sequence number |
 | `Wait` | ring, sequence number, time | completed or not |
+
+The service `VirtioGpuRender` is registered only when 3D is ready. Call numbers and structures are in `kext/include/vv/RenderApi.h` (a C header).
 
 `resource_id` is returned because it goes inside Venus commands, but calls accept only **handles** valid within the connection.
 
@@ -155,7 +157,7 @@ Access is allowed only with `vvideo_3d=1`. Stage A limits it to **root or the cu
 - Add a macOS renderer backend (a `vn_renderer` implementation) to Mesa. What `vn_renderer_virtgpu.c` does on Linux is done with the calls in §5.
 - Timeline synchronization uses in-process objects and `Wait` instead of Linux syncobjs.
 - dma-buf and sync_file export are reported as unsupported.
-- Because mappings are write-combine, `sfence` is added before updating the tail of the command ring, and HOST_CACHED memory is reported as unavailable. Because unmapping is slow (T-12), shared memory is reused.
+- Because mappings are write-combine, `sfence` is added before updating the tail of the command ring, and HOST_CACHED memory is reported as unavailable. Because unmapping is slow (T-12), shared memory is reused. When the backend reads mapped memory it uses streaming loads (over 20 times faster than ordinary reads, measured in WI-7.007).
 - **WSI (drawing to windows) is not included at first.** Results of offscreen rendering are read back and checked. Window display is only a test program that copies with the CPU.
 - The build needs tools such as Meson and Ninja. The guest currently has no Meson, Ninja or CMake.
 - The Mesa version is pinned and patches are kept in a separate folder. Mesa source is not put in the repository.
@@ -204,7 +206,7 @@ Access is allowed only with `vvideo_3d=1`. Stage A limits it to **root or the cu
 | V-01 | Whether OVMF and macOS assign the 64-bit hostmem BAR | **Resolved (WI-7.001, 256 MiB).** Larger windows unverified |
 | V-02 | Whether the moved MSI-X BAR still coexists with Apple's transport driver and delivers interrupts | **Resolved (WI-7.001).** Coexistence and interrupts normal |
 | V-03 | Whether macOS caching attributes under KVM match the host mapping | Write/read match within the guest confirmed (WI-7.006). Cached mapping is not possible on XNU, so write-combine is used (WI-7.006b). Coherence with content written by the host is checked with the shared ring (WI-8.002) |
-| V-04 | What happens to leftover accesses after unmapping, and to mappings in a forked child | Dedicated test |
+| V-04 | What happens to leftover accesses after unmapping, and to mappings in a forked child | **Resolved (WI-7.007).** A child does not inherit the mapping. Access after removal has no mapping and gets SIGSEGV |
 | V-05 | Performance effect of the 10 ms fence check | Measure. If large, consider QEMU 11 or later (user decision) |
 | V-06 | Whether the screen stutters because unmap pauses command processing | Screen-kept test. Reduce with a mapping cache |
 | V-07 | Whether negotiating virgl changes the existing 2D path | 2D regression test |

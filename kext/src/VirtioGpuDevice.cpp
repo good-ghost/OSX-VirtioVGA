@@ -13,6 +13,7 @@
 #include "VVBootArgs.hpp"
 #include "VVDmaBuffer.hpp"
 #include "VVLog.hpp"
+#include "VirtioGpuUserClient.hpp"
 #include "VirtioPciTransport.hpp"
 #include "VirtioQueue.hpp"
 #include "VirtioVideoFramebuffer.hpp"
@@ -951,6 +952,12 @@ void VirtioGpuDevice::publishCounters()
 
 void VirtioGpuDevice::stop(IOService *provider)
 {
+    if (mRenderService != nullptr) {
+        // 연결이 모두 닫히고 컨텍스트가 회수될 때까지 기다린다.
+        mRenderService->terminate(kIOServiceRequired | kIOServiceSynchronous);
+        mRenderService->release();
+        mRenderService = nullptr;
+    }
     mStopping = true;
     mScanoutRequested = false;  // 전송 루프를 멈춘다
     // 대기 중인 thread_call은 취소하고, 이미 실행 중이면 끝날 때까지 기다린다 (mStopping을 보고 빨리 끝난다).

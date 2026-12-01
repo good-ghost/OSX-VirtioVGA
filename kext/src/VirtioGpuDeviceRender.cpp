@@ -12,6 +12,7 @@
 
 #include "VVDmaBuffer.hpp"
 #include "VVLog.hpp"
+#include "VirtioGpuUserClient.hpp"
 #include "VirtioPciTransport.hpp"
 #include "VirtioQueue.hpp"
 
@@ -145,8 +146,44 @@ void VirtioGpuDevice::prepareRender()
     }
     VV_LOG_INFO("gpu: render slots %s (queue %u, %u slots)", failure == nullptr ? "ready" : failure, queueSize,
                 mSlots.renderSlots());
+    if (failure == nullptr) {
+        mRenderService = VirtioGpuRender::publish(this);
+        failure = mRenderService == nullptr ? "service" : nullptr;
+    }
     setProperty("VVRenderSlots", failure == nullptr ? "ready" : failure);
     vv::publishLog(this);
+}
+
+void VirtioGpuDevice::describeRender(VVRenderDeviceInfo *info)
+{
+    info->apiVersion = kVVRenderApiVersion;
+    info->capsetId = v::gpu::kCapsetIdVenus;
+    info->capsetVersion = v::gpu::kVenusCapsetVersion;
+    info->capsetBytes = mVenusCapsetBytes;
+    info->ringCount = vv::render::kRingsPerContext;
+    info->maxSubmitBytes = kMaxRenderSubmitBytes;
+    info->maxBlobs = vv::render::kMaxBlobsPerContext;
+    info->maxPending = kMaxSubmitsPerContext;
+    info->maxWaitMs = kRenderWaitMs;
+    info->pageBytes = static_cast<uint32_t>(v::pci::kSharedRegionAlign);
+    info->windowBytes = mHostWindow.length;
+    info->maxMappedBytes = mHostWindow.length / kWindowQuotaDivisor;
+}
+
+IOReturn VirtioGpuDevice::readVenusCapset(uint32_t id, uint32_t version, void *out, uint32_t *bytes)
+{
+    if (id != v::gpu::kCapsetIdVenus || version != v::gpu::kVenusCapsetVersion) {
+        return kIOReturnBadArgument;
+    }
+    if (mVenusCapsetBytes == 0) {
+        return kIOReturnNotReady;
+    }
+    if (*bytes < mVenusCapsetBytes) {
+        return kIOReturnNoSpace;
+    }
+    bcopy(mVenusCapset, out, mVenusCapsetBytes);
+    *bytes = mVenusCapsetBytes;
+    return kIOReturnSuccess;
 }
 
 bool VirtioGpuDevice::isRenderReady() const

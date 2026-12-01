@@ -30,13 +30,16 @@
 
 #include <kern/thread_call.h>
 
+#include "vv/Capset.hpp"
 #include "vv/CommandSlots.hpp"
 #include "vv/Cursor.hpp"
 #include "vv/DeviceHealth.hpp"
 #include "vv/DirtyTiles.hpp"
 #include "vv/DisplayMode.hpp"
 #include "vv/GpuCommand.hpp"
+#include "vv/VirtioFeatures.hpp"
 #include "vv/VirtioIrq.hpp"
+#include "vv/VirtioPciLayout.hpp"
 
 class IOCommandGate;
 class IOFilterInterruptEventSource;
@@ -99,6 +102,8 @@ private:
     static constexpr uint32_t kCommandSlotCapacity = 1;
 
     bool bringUpDevice(const char **failureReason);
+    // reset부터 FEATURES_OK까지. 장치가 3D 조합을 거절하면 2D로 한 번 더 협상한다 (WI-7.004).
+    bool negotiateDevice(const char **failureReason);
     void recoverDevice(const char *reason);
     void giveUpDevice(const char *reason);
     void releaseQueues();
@@ -115,8 +120,14 @@ private:
     void failDevice(const char *reason);
     void publishPciDiagnostics(IOPCIDevice *pci);
     void publishInterruptSources();
-    // Venus가 쓸 hostmem 창의 위치를 속성으로 남긴다 (WI-7.003, REQ-088). 매핑하지 않는다.
-    void publishHostVisibleWindow();
+    // Venus가 쓸 hostmem 창을 찾아 속성으로 남긴다 (WI-7.003, REQ-088). 매핑하지 않는다.
+    void findHostVisibleWindow();
+
+    // 3D(Venus) 준비 (VirtioGpuDeviceRender.cpp, WI-7.004)
+    // 장치의 capset 목록과 Venus capset을 읽는다. 3D를 협상했을 때만 한다. 워크루프 밖에서 부른다.
+    void queryCapsets();
+    vv::virtio::gpu::CapsetStatus fetchVenusCapset(uint32_t bytes);
+    void publishRender();
     void startTimers();
     void stopTimers();
     void checkStatus();
@@ -237,6 +248,17 @@ private:
     uint32_t mCommandsSent = 0;
     uint32_t mCommandTimeouts = 0;
     uint32_t mCommandErrors = 0;
+
+    // 3D(Venus, WI-7.004). mRenderRequested와 창은 start에서 한 번 정한다.
+    bool mRenderRequested = false;
+    bool mRenderRejected = false;  // 장치가 3D 조합을 거절했다. 이후 복구에서도 2D로만 협상한다
+    bool mHostWindowUsable = false;
+    vv::virtio::pci::SharedRegion mHostWindow{};
+    vv::virtio::RenderDecision mRenderDecision = vv::virtio::RenderDecision::NotRequested;
+    vv::virtio::gpu::CapsetStatus mCapsetStatus = vv::virtio::gpu::CapsetStatus::Missing;
+    uint32_t mVenusCapsetBytes = 0;  // 0이면 쓸 수 있는 capset이 없다
+    uint32_t mVenusWireVersion = 0;
+    uint8_t mVenusCapset[vv::virtio::gpu::kMaxVenusCapsetBytes] = {};
 
     IOTimerEventSource *mStatusTimer = nullptr;
     IOTimerEventSource *mPollTimer = nullptr;

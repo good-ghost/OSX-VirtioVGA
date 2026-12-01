@@ -295,7 +295,7 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
 | [X]    | WI-7.001  | Turn on only the host options and check 0.9.1 boot and 2D (V-01, V-02) | 0.5 |
 | [X]    | WI-7.002  | Command slot conversion (no 3D) and 2D regression tests | 3 |
 | [X]    | WI-7.003  | Shared memory capability, window allocator | 1.5 |
-| [ ]    | WI-7.004  | Feature negotiation, capset query | 1 |
+| [X]    | WI-7.004  | Feature negotiation, capset query | 1 |
 | [ ]    | WI-7.005  | Contexts, submission, fence timelines | 3 |
 | [ ]    | WI-7.006  | Blob creation, mapping, release and lifetime management | 3 |
 | [ ]    | WI-7.007  | User client, access limits, input validation | 2.5 |
@@ -313,8 +313,8 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
   - [X] Unit tests for `cfg_type` 8 parsing and range checks pass — 8 tests (64-bit values, short capability, overflow, outside the BAR, alignment, same BAR as registers). kext 0.9.3 records the window it finds in `VVHostVisible`. The value on the real device is checked in the WI-7.004 installation test
   - [X] Unit tests for the window allocator (fragmentation, exhaustion, overflow) pass — 9 tests (including 20000 random steps with overlap checks), 117 in total pass. The allocator is connected to the kext in WI-7.006
 - WI-7.004
-  - [ ] Negotiation unit tests for `vvideo_3d` off, on and missing features pass
-  - [ ] Read the Venus capset on the real device; the negotiated value with it off is the same as 0.9.1
+  - [X] Negotiation unit tests for `vvideo_3d` off, on and missing features pass — 9 added (126 in total). The path that renegotiates 2D when the device rejects the 3D set cannot be triggered on the real device and was checked in code only. kext 0.9.4
+  - [X] Read the Venus capset on the real device; the negotiated value with it off is the same as 0.9.1 — 2026-11-30 overlay, 0.9.4. Off: negotiated 4294967298, `render off`, 0 errors. On: negotiated 4294967323, capsets `1:v1/308 2:v2/1384 4:v0/160`, Venus `ready bytes=160 wire=1`, mode switching 100/100 (only restoring the original mode failed, T-08), 0 timeouts, errors and recoveries. Simulated reset: 1 recovery, 3D renegotiated, 1 driver error (T-07), many eglMakeCurrent errors on the host (T-09). hostmem window `bar=4 off=0x0 len=0x10000000 phys=0x90000000` (WI-7.003)
 - WI-7.005
   - [ ] No errors in 1000 context creations and destructions
   - [ ] Fence timeline unit tests pass and there is no device reset during long work
@@ -445,3 +445,6 @@ The requirements were not changed. After measuring in the relevant WI, a require
 | T-04 | An OC-injected kext goes into the boot kernel collection while IOGraphicsFamily is in the system collection, so this driver loads after the system collection loads (WI-0.002 measurement). Need to check whether this affects boot framebuffer replacement and boot screen handover **Confirmed 2026-11-24 (kext 0.0.21): a kext that uses IOGraphicsFamily symbols is not loaded by OC injection. The IOFramebuffer subclass needs another load path, such as the auxiliary collection** | WI-2.006, WI-2.009 |
 | T-05 | AppleVirtIOPCITransport claims the GPU device first. Our kext loads late (T-04), so it cannot push it out by score in the same category (WI-1.001 measurement). Proceed with the coexistence approach, and switch to splitting the kext if an external reset is observed after our initialization | WI-1.003, WI-1.006 |
 | T-06 | When booting with a 640×480 window, that size is registered as a dynamic mode. After the window grows, the driver removes it from the list (0.9.1 log: `mode list rebuilt (10 modes)`) but WindowServer keeps it. Switching to it is ignored without an error (measured on 0.9.1 and 0.9.2, 2026-11-30). Other modes are not affected. Whether to fix it is not decided | — |
+| T-07 | After device reset recovery the scanout resource number is kept. The cursor learns of the loss from the recovery count, but the scanout only from transfer errors. QEMU 10.0.13 `virtio-vga-gl` gives no error for TRANSFER and FLUSH on a missing resource (checked in the source), so it is not recreated by itself. In the 2026-11-30 test, the reset changed the window size, the mode was set again and a new resource was connected; UNREF of the old number left 1 error. The problem also exists in 0.9.1. **Not fixed** | WI-7.008 |
+| T-08 | With 0.9.4 (3D on) booted with a 1280×800 window, macOS did not show 1x modes of 1440×900 and above, so there were 10 modes instead of 18, and restoring the original mode (1600×900 1x) failed with `error 1000`. 0.9.1 booted at 640×480 has the 1x modes. Assumed to be an effect of the window size at boot; not compared with 3D off under the same condition | WI-7.005 |
+| T-09 | In the boot that simulated a device reset with 3D on, host QEMU (GTK) printed many `Gdk-WARNING: eglMakeCurrent failed` lines (the beginning was not kept, so the start time and count are unknown). Not checked whether a reset without 3D also causes them, or what the cause is. The screen and cursor came back normally (user visual check) | WI-7.008 |

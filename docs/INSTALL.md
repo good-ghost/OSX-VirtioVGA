@@ -125,6 +125,7 @@ sudo /usr/libexec/PlistBuddy -c "Set :NVRAM:Add:7C436110-AB2A-4BBB-A880-FE41995C
 | `vvideo_autoresize` | 0 / 1 | Info.plist 값 | 호스트 창 크기 자동 전환 (§5.4) |
 | `vvideo_log` | 0 / 1 / 2 | 1 | 로그 수준 (0 오류, 1 정보, 2 디버그) |
 | `vvideo_irq` | 0 / 1 / 2 | 0 | 인터럽트 방식 (MSI-X / INTx / Poll). 이 장치에서 1은 Poll로 내려갑니다 |
+| `vvideo_3d` | 0 / 1 | 0 | 개발 중(0.9.4~): 3D(Venus) feature 협상과 capset 조회. 호스트에 `venus=on,blob=on,hostmem=`이 있어야 합니다. 조건이 안 맞으면 2D로 동작합니다 |
 | `vvideo_fail` | 1 / 2 / 3 | 없음 | 시험용: 전송 계층·장치 초기화·프레임버퍼 단계 실패 주입 (IONDRV로 돌아가는지 확인) |
 | `vvideo_test_reset` | 1 | 없음 | 시험용: 30초 뒤 장치 reset 흉내 |
 | `vvideo_test_pattern` | 1 | 없음 | 시험용: 90초 뒤 색 띠 15초 |

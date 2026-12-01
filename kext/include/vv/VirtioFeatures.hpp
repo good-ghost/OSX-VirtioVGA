@@ -1,4 +1,4 @@
-// virtio-gpu feature 협상 규칙 (WI-1.003, REQ-012, REQ-027).
+// virtio-gpu feature 협상 규칙 (WI-1.003, WI-7.004, REQ-012, REQ-027, REQ-080).
 // 커널 비의존 순수 로직이라 사용자 공간 단위 테스트로 검증한다.
 #pragma once
 
@@ -20,13 +20,51 @@ inline constexpr uint64_t kRequiredFeatures = feature::bit(feature::kVersion1);
 inline constexpr uint64_t kOptionalFeatures =
     feature::bit(feature::kAccessPlatform) | feature::bit(gpu::feature::kEdid);
 
-// 절대 받지 않는 feature (REQ-027: 3D·blob 범위 밖). 실수로 kOptionalFeatures에 들어가지 않게 따로 둔다.
-inline constexpr uint64_t kForbiddenFeatures =
-    feature::bit(gpu::feature::kVirgl) | feature::bit(gpu::feature::kResourceBlob) |
-    feature::bit(gpu::feature::kContextInit) | feature::bit(gpu::feature::kResourceUuid);
+// Venus에 필요한 feature. 셋을 함께 받거나 하나도 받지 않는다 (REQ-080). vvideo_3d=1일 때만 받는다 (REQ-027 v1.5).
+inline constexpr uint64_t kRenderFeatures = feature::bit(gpu::feature::kVirgl) |
+                                            feature::bit(gpu::feature::kResourceBlob) |
+                                            feature::bit(gpu::feature::kContextInit);
+
+// 절대 받지 않는 feature. 실수로 kOptionalFeatures에 들어가지 않게 따로 둔다.
+inline constexpr uint64_t kForbiddenFeatures = feature::bit(gpu::feature::kResourceUuid);
 
 static_assert((kRequiredFeatures & kForbiddenFeatures) == 0, "필수와 금지가 겹친다");
 static_assert((kOptionalFeatures & kForbiddenFeatures) == 0, "선택과 금지가 겹친다");
+static_assert(((kRequiredFeatures | kOptionalFeatures) & kRenderFeatures) == 0, "2D 묶음에 3D feature가 섞였다");
+static_assert((kRenderFeatures & kForbiddenFeatures) == 0, "3D 묶음과 금지가 겹친다");
+
+// 3D를 쓸지 정한 결과와 쓰지 않는 이유.
+enum class RenderDecision {
+    Enabled,
+    NotRequested,     // vvideo_3d를 켜지 않았다 (기본값)
+    NoHostWindow,     // hostmem 창이 없거나 쓸 수 없다
+    MissingFeatures,  // 장치가 셋 중 하나라도 주지 않는다
+    Rejected,         // 장치가 3D 조합을 거절해 2D로 다시 협상했다
+};
+
+constexpr const char *renderDecisionName(RenderDecision decision)
+{
+    switch (decision) {
+    case RenderDecision::Enabled: return "enabled";
+    case RenderDecision::NotRequested: return "off";
+    case RenderDecision::NoHostWindow: return "no-host-window";
+    case RenderDecision::MissingFeatures: return "missing-features";
+    case RenderDecision::Rejected: return "rejected";
+    }
+    return "unknown";
+}
+
+constexpr RenderDecision decideRender(bool requested, bool hostWindowUsable, uint64_t deviceFeatures)
+{
+    if (!requested) {
+        return RenderDecision::NotRequested;
+    }
+    if (!hostWindowUsable) {
+        return RenderDecision::NoHostWindow;
+    }
+    return (deviceFeatures & kRenderFeatures) == kRenderFeatures ? RenderDecision::Enabled
+                                                                 : RenderDecision::MissingFeatures;
+}
 
 enum class NegotiationError {
     None,
@@ -38,14 +76,20 @@ struct NegotiationResult {
     uint64_t driverFeatures = 0;
 };
 
-constexpr NegotiationResult negotiateFeatures(uint64_t deviceFeatures)
+// render가 Enabled일 때만 3D 묶음을 더한다. 장치가 주지 않은 비트는 받지 않는다.
+constexpr NegotiationResult negotiateFeatures(uint64_t deviceFeatures,
+                                              RenderDecision render = RenderDecision::NotRequested)
 {
     NegotiationResult result;
     if ((deviceFeatures & kRequiredFeatures) != kRequiredFeatures) {
         result.error = NegotiationError::MissingVersion1;
         return result;
     }
-    result.driverFeatures = deviceFeatures & (kRequiredFeatures | kOptionalFeatures) & ~kForbiddenFeatures;
+    uint64_t accepted = kRequiredFeatures | kOptionalFeatures;
+    if (render == RenderDecision::Enabled && (deviceFeatures & kRenderFeatures) == kRenderFeatures) {
+        accepted |= kRenderFeatures;
+    }
+    result.driverFeatures = deviceFeatures & accepted & ~kForbiddenFeatures;
     return result;
 }
 

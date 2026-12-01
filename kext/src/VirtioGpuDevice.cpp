@@ -45,6 +45,8 @@ constexpr int kMaxInterruptSourceIndex = 16;
 // 복구 경로 시험용 boot-arg와 지연 (WI-1.006). 부팅이 끝나고 상태 감시가 돌기 시작한 뒤에 흉내 낸다.
 constexpr const char *kTestResetBootArg = "vvideo_test_reset";
 constexpr uint32_t kTestResetDelayMs = 30000;
+// 3D(Venus) 켜기 boot-arg (WI-7.004, REQ-080). 기본은 꺼짐.
+constexpr const char *kRenderBootArg = "vvideo_3d";
 // 시험 패턴 boot-arg와 시작 지연. 로그인하고 QEMU 창을 볼 시간을 준다.
 constexpr const char *kTestPatternBootArg = "vvideo_test_pattern";
 constexpr uint32_t kPatternStartDelayMs = 90000;
@@ -158,7 +160,8 @@ bool VirtioGpuDevice::start(IOService *provider)
         failDevice(mTransport == nullptr ? "transport" : "injected:transport");
         return true;
     }
-    publishHostVisibleWindow();
+    findHostVisibleWindow();
+    mRenderRequested = bootArgEnabled(kRenderBootArg);
     mIrqMode = irqModeFromBootArgs();
     mGate = IOCommandGate::commandGate(this);
     mCommandBuffer = VVDmaBuffer::withLength(kCommandBufferBytes * kDisplaySlotCount);
@@ -193,6 +196,7 @@ bool VirtioGpuDevice::start(IOService *provider)
     startTimers();
     queryDisplayInfo();
     queryEdid();
+    queryCapsets();
     runSelfTest();
     probeContiguousAllocation();
     if (failureInjected(kFailFramebuffer)) {
@@ -213,9 +217,8 @@ bool VirtioGpuDevice::start(IOService *provider)
     return true;
 }
 
-bool VirtioGpuDevice::bringUpDevice(const char **failureReason)
+bool VirtioGpuDevice::negotiateDevice(const char **failureReason)
 {
-    // §3.1.1 순서대로 장치를 올린다. 처음 시작과 복구(WI-1.006)에서 같이 쓴다. 인터럽트 소스는 미리 만들어 둔다.
     auto fail = [failureReason](const char *reason) {
         *failureReason = reason;
         return false;
@@ -232,7 +235,9 @@ bool VirtioGpuDevice::bringUpDevice(const char **failureReason)
     setProperty("VVDeviceFeatures", deviceFeatures, 64);
     VV_LOG_INFO("gpu: device features hi=0x%08x lo=0x%08x", high32(deviceFeatures), low32(deviceFeatures));
 
-    const auto negotiation = v::negotiateFeatures(deviceFeatures);
+    mRenderDecision = mRenderRejected ? v::RenderDecision::Rejected
+                                      : v::decideRender(mRenderRequested, mHostWindowUsable, deviceFeatures);
+    const auto negotiation = v::negotiateFeatures(deviceFeatures, mRenderDecision);
     setProperty("VVNegotiation", v::negotiationErrorName(negotiation.error));
     if (negotiation.error != v::NegotiationError::None) {
         return fail(v::negotiationErrorName(negotiation.error));
@@ -249,10 +254,29 @@ bool VirtioGpuDevice::bringUpDevice(const char **failureReason)
     // 6단계: FEATURES_OK를 다시 읽어 장치가 feature 조합을 받아들였는지 확인한다.
     const uint8_t status = mTransport->status();
     if ((status & v::status::kFeaturesOk) == 0) {
+        if (mRenderDecision == v::RenderDecision::Enabled) {
+            // 3D 때문에 화면까지 잃지 않도록 2D만으로 처음부터 다시 한다. mRenderRejected가 서서 한 번만 되풀이된다.
+            VV_LOG_ERR("gpu: 3D features not accepted, retrying without them");
+            mRenderRejected = true;
+            return negotiateDevice(failureReason);
+        }
         return fail("features-not-accepted");
     }
     VV_LOG_INFO("gpu: FEATURES_OK accepted, status=0x%02x", status);
+    publishRender();
+    return true;
+}
 
+bool VirtioGpuDevice::bringUpDevice(const char **failureReason)
+{
+    // §3.1.1 순서대로 장치를 올린다. 처음 시작과 복구(WI-1.006)에서 같이 쓴다. 인터럽트 소스는 미리 만들어 둔다.
+    auto fail = [failureReason](const char *reason) {
+        *failureReason = reason;
+        return false;
+    };
+    if (!negotiateDevice(failureReason)) {
+        return false;
+    }
     // 벡터는 reset 때마다 NO_VECTOR로 돌아가므로 매번 다시 쓴다. MSI-X가 아니면 NO_VECTOR로 둔다.
     if (!mTransport->setConfigVector(v::configVectorFor(mIrqMode))) {
         VV_LOG_ERR("gpu: config vector 0x%x not accepted", v::configVectorFor(mIrqMode));
@@ -505,14 +529,14 @@ void VirtioGpuDevice::publishInterruptSources()
     VV_LOG_INFO("gpu: interrupt sources %s", summary);
 }
 
-void VirtioGpuDevice::publishHostVisibleWindow()
+void VirtioGpuDevice::findHostVisibleWindow()
 {
-    v::pci::SharedRegion region;
-    const auto error = mTransport->findSharedRegion(v::gpu::kShmIdHostVisible, region);
+    const auto error = mTransport->findSharedRegion(v::gpu::kShmIdHostVisible, mHostWindow);
+    mHostWindowUsable = error == v::pci::SharedRegionError::None;
     char summary[kSummaryBytes];
-    if (error == v::pci::SharedRegionError::None) {
-        snprintf(summary, sizeof(summary), "bar=%u off=0x%llx len=0x%llx phys=0x%llx", region.bar, region.offset,
-                 region.length, mTransport->physicalAddress(region));
+    if (mHostWindowUsable) {
+        snprintf(summary, sizeof(summary), "bar=%u off=0x%llx len=0x%llx phys=0x%llx", mHostWindow.bar,
+                 mHostWindow.offset, mHostWindow.length, mTransport->physicalAddress(mHostWindow));
     } else {
         // 창이 없는 것은 오류가 아니다(hostmem을 켜지 않은 구성). 2D 동작에는 영향이 없다.
         snprintf(summary, sizeof(summary), "unavailable:%s", v::pci::sharedRegionErrorName(error));

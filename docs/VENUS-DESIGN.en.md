@@ -59,6 +59,7 @@ The following conditions hold.
 
 - Conditions: boot-arg `vvideo_3d=1`; device features VIRGL, RESOURCE_BLOB and CONTEXT_INIT; a valid hostmem region.
 - If any is missing, only the 2D set is negotiated. The default is off.
+- If the device rejects FEATURES_OK for the 3D set, the driver resets it and negotiates 2D only. Later recoveries do not try 3D again.
 - After negotiation, the Venus capset (`id=4`) is checked. Without it, the 3D interface is not published.
 - `RESOURCE_UUID` is still not negotiated.
 

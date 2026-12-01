@@ -1,4 +1,4 @@
-// virtio-gpu 정의 (WI-0.008). 이 드라이버가 쓰는 2D·커서 부분만 둔다 (3D/blob은 REQ-027로 범위 밖).
+// virtio-gpu 정의 (WI-0.008). 이 드라이버가 쓰는 2D·커서와 capset 조회(WI-7.004) 부분만 둔다.
 //
 // 출처 (NFR-012: Linux·QEMU 헤더를 복사하지 않고 사양 원문에서 옮겼다):
 //   VIRTIO 사양 §5.7 GPU Device. 1.2 cs01 HTML 읽기가 중간에 잘려, 사양 LaTeX 소스 master에서 옮겼다:
@@ -145,6 +145,33 @@ struct RespEdid {
     uint8_t edid[kMaxEdidBytes];
 };
 static_assert(sizeof(RespEdid) == 32 + kMaxEdidBytes, "§5.7.6");
+
+// VIRTIO_GPU_CMD_GET_CAPSET_INFO (WI-7.004)
+inline constexpr uint32_t kCapsetIdVenus = 4;
+
+struct GetCapsetInfo {
+    CtrlHdr hdr;
+    uint32_t capsetIndex;
+    uint32_t padding;
+};
+static_assert(sizeof(GetCapsetInfo) == 32, "§5.7.6");
+
+struct RespCapsetInfo {
+    CtrlHdr hdr;
+    uint32_t capsetId;
+    uint32_t capsetMaxVersion;
+    uint32_t capsetMaxSize;
+    uint32_t padding;
+};
+static_assert(sizeof(RespCapsetInfo) == 40, "§5.7.6");
+
+// VIRTIO_GPU_CMD_GET_CAPSET. 응답은 CtrlHdr 뒤에 capset 바이트가 이어진다
+struct GetCapset {
+    CtrlHdr hdr;
+    uint32_t capsetId;
+    uint32_t capsetVersion;
+};
+static_assert(sizeof(GetCapset) == 32, "§5.7.6");
 
 // enum virtio_gpu_formats
 enum class Format : uint32_t {

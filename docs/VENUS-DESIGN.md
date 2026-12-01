@@ -59,6 +59,7 @@ A·B를 마치면 Vulkan을 직접 쓰는 프로그램만 호스트 GPU를 씁�
 
 - 조건: boot-arg `vvideo_3d=1`, 장치 feature에 VIRGL·RESOURCE_BLOB·CONTEXT_INIT, 유효한 hostmem 영역.
 - 하나라도 없으면 2D 묶음만 협상합니다. 기본값은 꺼짐입니다.
+- 장치가 3D 조합의 FEATURES_OK를 거절하면 reset하고 2D만으로 다시 협상합니다. 이후 복구에서도 3D를 시도하지 않습니다.
 - feature 협상 뒤 Venus capset(`id=4`)을 확인합니다. 없으면 3D 인터페이스를 공개하지 않습니다.
 - `RESOURCE_UUID`는 계속 협상하지 않습니다.
 

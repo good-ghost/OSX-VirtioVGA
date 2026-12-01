@@ -45,6 +45,7 @@ constexpr int kMaxInterruptSourceIndex = 16;
 // 복구 경로 시험용 boot-arg와 지연 (WI-1.006). 부팅이 끝나고 상태 감시가 돌기 시작한 뒤에 흉내 낸다.
 constexpr const char *kTestResetBootArg = "vvideo_test_reset";
 constexpr uint32_t kTestResetDelayMs = 30000;
+constexpr int kTestDropNotify = 2;  // reset 대신 명령 하나를 장치에 알리지 않아 시간 초과를 일으킨다 (T-13)
 // 시험 패턴 boot-arg와 시작 지연. 로그인하고 QEMU 창을 볼 시간을 준다.
 constexpr const char *kTestPatternBootArg = "vvideo_test_pattern";
 constexpr uint32_t kPatternStartDelayMs = 90000;
@@ -65,6 +66,7 @@ constexpr int kFailFramebuffer = 3;  // 프레임버퍼 할당
 constexpr uint32_t kDisplayQueryDrainMs = 3000;
 constexpr uint32_t kDrainPollMs = 1;
 
+constexpr uint64_t kNanosecondsPerMillisecond = 1000000;
 
 static_assert(v::gpu::kControlQueue == 0 && v::gpu::kCursorQueue == 1, "mQueues 배열 순서");
 
@@ -289,14 +291,22 @@ void VirtioGpuDevice::recoverDevice(const char *reason)
     if (mGivenUp || mTransport == nullptr) {
         return;
     }
-    if (!v::mayRecover(mRecoveries)) {
+    uint64_t uptimeTicks = 0;
+    uint64_t uptimeNs = 0;
+    clock_get_uptime(&uptimeTicks);
+    absolutetime_to_nanoseconds(uptimeTicks, &uptimeNs);
+    const uint64_t nowMs = uptimeNs / kNanosecondsPerMillisecond;
+    mRecentRecoveries = v::recentRecoveries(mRecentRecoveries, nowMs - mLastRecoveryMs);
+    if (!v::mayRecover(mRecentRecoveries)) {
         giveUpDevice("recovery-limit");
         return;
     }
+    mLastRecoveryMs = nowMs;
+    ++mRecentRecoveries;
     ++mRecoveries;
     setProperty("VVRecoveries", mRecoveries, 32);
     setProperty("VVLastRecoveryReason", reason);
-    VV_LOG_ERR("gpu: recovering device (%s), attempt %u/%u", reason, mRecoveries, v::kMaxRecoveries);
+    VV_LOG_ERR("gpu: recovering device (%s), attempt %u/%u", reason, mRecentRecoveries, v::kMaxRecoveries);
 
     // 장치가 큐 메모리를 더 쓰지 않도록 먼저 reset하고, 걸려 있던 명령은 버린다.
     mTransport->reset();
@@ -836,8 +846,14 @@ void VirtioGpuDevice::testResetFired(OSObject *owner, IOTimerEventSource *)
     if (self == nullptr || self->mTransport == nullptr || self->mGivenUp) {
         return;
     }
-    VV_LOG_INFO("gpu: test: simulating external device reset");
     self->setProperty("VVTestResetDone", true);
+    int kind = 0;
+    if (PE_parse_boot_argn(kTestResetBootArg, &kind, sizeof(kind)) && kind == kTestDropNotify) {
+        VV_LOG_INFO("gpu: test: next command will not be notified");
+        self->mTestDropNotify = true;
+        return;
+    }
+    VV_LOG_INFO("gpu: test: simulating external device reset");
     self->mTransport->reset();
 }
 

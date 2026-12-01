@@ -30,3 +30,12 @@ VV_TEST(health_recoveryLimit)
     VV_EXPECT(v::mayRecover(v::kMaxRecoveries - 1));
     VV_EXPECT(!v::mayRecover(v::kMaxRecoveries));
 }
+
+VV_TEST(health_recoveryWindow_forgetsOldRecoveries)
+{
+    VV_EXPECT(v::recentRecoveries(3, 0) == 3);
+    VV_EXPECT(v::recentRecoveries(3, v::kRecoveryWindowMs) == 3);
+    VV_EXPECT(v::recentRecoveries(3, v::kRecoveryWindowMs + 1) == 0);
+    VV_EXPECT(!v::mayRecover(v::recentRecoveries(v::kMaxRecoveries, 1000)));
+    VV_EXPECT(v::mayRecover(v::recentRecoveries(v::kMaxRecoveries, v::kRecoveryWindowMs * 2)));
+}

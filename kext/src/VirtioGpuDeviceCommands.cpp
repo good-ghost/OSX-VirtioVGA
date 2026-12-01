@@ -66,9 +66,9 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
         // 주기 전송(WI-2.005)과 다른 명령이 겹치므로 끝날 때까지 기다린다. 시간 초과된 명령은 복구(WI-1.006)가
         // mCommandInFlight를 지우므로 여기서 영원히 기다리지 않는다. 그래도 기한을 넘기면 Busy로 돌려준다.
         AbsoluteTime waitDeadline = 0;
-        clock_interval_to_deadline(kCommandTimeoutMs * 2, kMillisecondScale, &waitDeadline);
-        while (self->mCommandInFlight) {
-            if (self->mGate->commandSleep(&self->mCommandInFlight, waitDeadline, THREAD_UNINT) == kIOReturnTimeout) {
+        clock_interval_to_deadline(kCommandWaitMs, kMillisecondScale, &waitDeadline);
+        while (self->mCommandInFlight && self->mGate != nullptr) {
+            if (self->mGate->commandSleep(&self->mCommandInFlight, waitDeadline, THREAD_UNINT) == THREAD_TIMED_OUT) {
                 break;
             }
         }
@@ -96,24 +96,60 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
         return kIOReturnNoResources;
     }
     self->mCommandHead = head;
+    const uint32_t serial = ++self->mCommandSerial;
     self->mCommandDone = false;
     self->mCommandInFlight = true;
     ++self->mCommandsSent;
-    self->mTransport->notifyQueue(queue);
+    if (self->mTestDropNotify) {
+        self->mTestDropNotify = false;  // 장치는 이 명령을 모른다. 시간 초과와 복구를 확인한다
+    } else {
+        self->mTransport->notifyQueue(queue);
+    }
 
     AbsoluteTime deadline = 0;
     clock_interval_to_deadline(kCommandTimeoutMs, kMillisecondScale, &deadline);
-    while (!self->mCommandDone) {
-        // commandSleep은 깨워지면 kIOReturnSuccess, 기한이 지나면 kIOReturnTimeout을 돌려준다.
-        if (self->mGate->commandSleep(&self->mCommandDone, deadline, THREAD_UNINT) == kIOReturnTimeout) {
+    bool graceUsed = false;
+    // 복구가 이 명령을 버린 뒤 다른 명령이 먼저 들어왔으면 완료 표시는 그 명령의 것이다. 번호로 가린다.
+    while (serial == self->mCommandSerial && !self->mCommandDone) {
+        // commandSleep은 IOReturn이 아니라 THREAD_AWAKENED·THREAD_TIMED_OUT 등을 돌려준다 (IOCommandGate.h).
+        // 0.9.1까지 kIOReturnTimeout과 비교해, 기한이 지나도 알지 못하고 CPU를 쓰며 돌았다 (T-13).
+        if (self->mGate == nullptr) {
             break;
         }
+        if (self->mGate->commandSleep(&self->mCommandDone, deadline, THREAD_UNINT) != THREAD_TIMED_OUT) {
+            continue;
+        }
+        if (self->mGate == nullptr || self->mTransport == nullptr) {
+            break;  // 기다리는 사이 releaseDevice가 지나갔다
+        }
+        if (serial != self->mCommandSerial) {
+            break;
+        }
+        // 인터럽트를 놓쳤을 수 있으니 장치를 되돌리기 전에 직접 확인한다. 여기서 복구가 일어나면 상태가 바뀌어 끝난다.
+        self->handleSharedEvent();
+        if (self->mCommandDone) {
+            break;
+        }
+        // VM이 멈췄다 깨어나면 시계만 지나 있을 수 있다. 한 번은 기한을 다시 준다.
+        if (!graceUsed) {
+            graceUsed = true;
+            clock_interval_to_deadline(kCommandTimeoutMs, kMillisecondScale, &deadline);
+            continue;
+        }
+        break;
+    }
+    if (serial != self->mCommandSerial) {
+        return kIOReturnAborted;  // 버려졌다. 지금 명령의 상태와 응답은 건드리지 않는다
     }
     // 끝나면(성공·시간 초과·버려짐 모두) 기다리는 다음 명령을 깨운다.
-    auto wakeWaiters = [self]() { self->mGate->commandWakeup(&self->mCommandInFlight, false); };
+    auto wakeWaiters = [self]() {
+        if (self->mGate != nullptr) {  // 기다리는 사이 releaseDevice가 게이트를 놓았을 수 있다
+            self->mGate->commandWakeup(&self->mCommandInFlight, false);
+        }
+    };
     if (!self->mCommandDone) {
         ++self->mCommandTimeouts;
-        VV_LOG_ERR("gpu: command timed out after %u ms (head %u)", kCommandTimeoutMs, head);
+        VV_LOG_ERR("gpu: command timed out after %u ms twice (head %u)", kCommandTimeoutMs, head);
         // 장치가 명령을 쥐고 있어 링을 더 쓸 수 없다. reset으로 되찾는다 (게이트 안이라 확인 명령은 미뤄진다).
         self->recoverDevice("command-timeout");
         wakeWaiters();

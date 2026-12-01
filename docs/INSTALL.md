@@ -126,7 +126,7 @@ sudo /usr/libexec/PlistBuddy -c "Set :NVRAM:Add:7C436110-AB2A-4BBB-A880-FE41995C
 | `vvideo_log` | 0 / 1 / 2 | 1 | 로그 수준 (0 오류, 1 정보, 2 디버그) |
 | `vvideo_irq` | 0 / 1 / 2 | 0 | 인터럽트 방식 (MSI-X / INTx / Poll). 이 장치에서 1은 Poll로 내려갑니다 |
 | `vvideo_fail` | 1 / 2 / 3 | 없음 | 시험용: 전송 계층·장치 초기화·프레임버퍼 단계 실패 주입 (IONDRV로 돌아가는지 확인) |
-| `vvideo_test_reset` | 1 | 없음 | 시험용: 30초 뒤 장치 reset 흉내 |
+| `vvideo_test_reset` | 1, 2 | 없음 | 시험용: 30초 뒤 1은 장치 reset 흉내, 2는 명령 하나를 장치에 알리지 않아 시간 초과와 복구 확인(0.9.2) |
 | `vvideo_test_pattern` | 1 | 없음 | 시험용: 90초 뒤 색 띠 15초 |
 | `vvideo_takeover` | 1 | 없음 | 시험용: 실행 중 IONDRV 넘겨받기. **패닉이 날 수 있습니다** |
 

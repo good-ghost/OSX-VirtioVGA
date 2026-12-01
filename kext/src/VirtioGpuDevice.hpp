@@ -229,6 +229,7 @@ private:
     bool mCommandInFlight = false;
     bool mCommandDone = false;
     uint16_t mCommandHead = 0;
+    uint32_t mCommandSerial = 0;  // 지금 명령의 번호. 기다리던 명령이 자기 차례인지 가린다 (T-13)
     uint32_t mCommandWritten = 0;
     uint32_t mCommandsSent = 0;
     uint32_t mCommandTimeouts = 0;
@@ -237,6 +238,7 @@ private:
     IOTimerEventSource *mStatusTimer = nullptr;
     IOTimerEventSource *mPollTimer = nullptr;
     IOTimerEventSource *mTestResetTimer = nullptr;
+    bool mTestDropNotify = false;  // 다음 명령을 장치에 알리지 않는다 (시험용, vvideo_test_reset=2)
     thread_call_t mDisplayQueryCall = nullptr;
     thread_call_t mPatternCall = nullptr;
     IOTimerEventSource *mPatternTimer = nullptr;
@@ -301,7 +303,9 @@ private:
     thread_call_t mFramebufferMatchCall = nullptr;
     IOService *mFramebufferClient = nullptr;  // retain하지 않는다 (프레임버퍼가 stop에서 떼어 낸다)
     bool mStopping = false;
-    uint32_t mRecoveries = 0;
+    uint32_t mRecoveries = 0;        // 부팅 뒤 전체 (resource를 잃었는지 가리는 번호로도 쓴다)
+    uint32_t mRecentRecoveries = 0;  // 짧은 동안 되풀이된 횟수
+    uint64_t mLastRecoveryMs = 0;
     bool mGivenUp = false;
     uint8_t mExpectedStatus = 0;
     uint32_t mStatusChecks = 0;

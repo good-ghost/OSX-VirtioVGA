@@ -126,7 +126,7 @@ sudo /usr/libexec/PlistBuddy -c "Set :NVRAM:Add:7C436110-AB2A-4BBB-A880-FE41995C
 | `vvideo_log` | 0 / 1 / 2 | 1 | Log level (0 error, 1 info, 2 debug) |
 | `vvideo_irq` | 0 / 1 / 2 | 0 | Interrupt mode (MSI-X / INTx / Poll). On this device, 1 falls back to Poll |
 | `vvideo_fail` | 1 / 2 / 3 | none | For testing: injects a failure at the transport layer, device initialization, or framebuffer stage (to check that it falls back to IONDRV) |
-| `vvideo_test_reset` | 1 | none | For testing: simulates a device reset after 30 seconds |
+| `vvideo_test_reset` | 1, 2 | none | For testing: after 30 seconds, 1 simulates a device reset and 2 leaves one command unnotified to check the timeout and recovery (0.9.2) |
 | `vvideo_test_pattern` | 1 | none | For testing: color bands for 15 seconds after 90 seconds |
 | `vvideo_takeover` | 1 | none | For testing: takes over from IONDRV while running. **May cause a panic** |
 

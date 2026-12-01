@@ -35,9 +35,17 @@ constexpr const char *deviceHealthName(DeviceHealth health)
     return "unknown";
 }
 
-// 복구를 무한히 되풀이하지 않도록 한 번 시작(start)마다 시도 횟수를 제한한다.
+// 복구를 무한히 되풀이하지 않도록 짧은 동안(kRecoveryWindowMs)의 시도 횟수를 제한한다.
 // 이 횟수를 넘으면 장치를 FAILED로 두고 손을 뗀다 (화면은 IONDRV가 계속 그린다).
 inline constexpr uint32_t kMaxRecoveries = 3;
+// 마지막 복구 뒤 이만큼 문제없이 지났으면 횟수를 다시 센다. 오래 켜 둔 VM이 드문 지연 몇 번으로 화면을 잃지 않게 한다
+// (시간 초과 복구가 실제로 동작하게 된 0.9.2부터, T-13).
+inline constexpr uint64_t kRecoveryWindowMs = 10 * 60 * 1000;
+
+constexpr uint32_t recentRecoveries(uint32_t count, uint64_t elapsedMs)
+{
+    return elapsedMs > kRecoveryWindowMs ? 0 : count;
+}
 
 constexpr bool mayRecover(uint32_t recoveriesSoFar)
 {

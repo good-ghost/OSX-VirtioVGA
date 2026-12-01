@@ -62,6 +62,11 @@ constexpr const char *ctrlTypeName(uint32_t type)
     case CtrlType::CmdGetCapsetInfo: return "GET_CAPSET_INFO";
     case CtrlType::CmdGetCapset: return "GET_CAPSET";
     case CtrlType::CmdGetEdid: return "GET_EDID";
+    case CtrlType::CmdResourceCreateBlob: return "RESOURCE_CREATE_BLOB";
+    case CtrlType::CmdCtxAttachResource: return "CTX_ATTACH_RESOURCE";
+    case CtrlType::CmdCtxDetachResource: return "CTX_DETACH_RESOURCE";
+    case CtrlType::CmdResourceMapBlob: return "RESOURCE_MAP_BLOB";
+    case CtrlType::CmdResourceUnmapBlob: return "RESOURCE_UNMAP_BLOB";
     case CtrlType::CmdCtxCreate: return "CTX_CREATE";
     case CtrlType::CmdCtxDestroy: return "CTX_DESTROY";
     case CtrlType::CmdSubmit3d: return "SUBMIT_3D";
@@ -72,6 +77,7 @@ constexpr const char *ctrlTypeName(uint32_t type)
     case CtrlType::RespOkCapsetInfo: return "OK_CAPSET_INFO";
     case CtrlType::RespOkCapset: return "OK_CAPSET";
     case CtrlType::RespOkEdid: return "OK_EDID";
+    case CtrlType::RespOkMapInfo: return "OK_MAP_INFO";
     case CtrlType::RespErrUnspec: return "ERR_UNSPEC";
     case CtrlType::RespErrOutOfMemory: return "ERR_OUT_OF_MEMORY";
     case CtrlType::RespErrInvalidScanoutId: return "ERR_INVALID_SCANOUT_ID";

@@ -1,4 +1,4 @@
-// virtio-gpu 정의 (WI-0.008). 이 드라이버가 쓰는 2D·커서, capset 조회(WI-7.004), 컨텍스트·제출(WI-7.005) 부분만 둔다.
+// virtio-gpu 정의 (WI-0.008). 이 드라이버가 쓰는 2D·커서, capset 조회(WI-7.004), 컨텍스트·제출(WI-7.005), blob(WI-7.006) 부분만 둔다.
 //
 // 출처 (NFR-012: Linux·QEMU 헤더를 복사하지 않고 사양 원문에서 옮겼다):
 //   VIRTIO 사양 §5.7 GPU Device. 1.2 cs01 HTML 읽기가 중간에 잘려, 사양 LaTeX 소스 master에서 옮겼다:
@@ -62,10 +62,15 @@ enum class CtrlType : uint32_t {
     CmdGetCapsetInfo = 0x0108,
     CmdGetCapset = 0x0109,
     CmdGetEdid = 0x010A,
+    CmdResourceCreateBlob = 0x010C,
     // 3D 명령 (WI-7.005). 쓰는 것만 둔다
     CmdCtxCreate = 0x0200,
     CmdCtxDestroy = 0x0201,
+    CmdCtxAttachResource = 0x0202,
+    CmdCtxDetachResource = 0x0203,
     CmdSubmit3d = 0x0207,
+    CmdResourceMapBlob = 0x0208,
+    CmdResourceUnmapBlob = 0x0209,
     // 커서 명령 (cursorq)
     CmdUpdateCursor = 0x0300,
     CmdMoveCursor = 0x0301,
@@ -75,6 +80,7 @@ enum class CtrlType : uint32_t {
     RespOkCapsetInfo = 0x1102,
     RespOkCapset = 0x1103,
     RespOkEdid = 0x1104,
+    RespOkMapInfo = 0x1106,
     // 오류 응답
     RespErrUnspec = 0x1200,
     RespErrOutOfMemory = 0x1201,
@@ -196,6 +202,59 @@ struct CmdSubmit {
     uint32_t padding;
 };
 static_assert(sizeof(CmdSubmit) == 32, "virtio_gpu_cmd_submit");
+
+// VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE / CTX_DETACH_RESOURCE. 사양 본문에 구조체가 없어 uapi 헤더(BSD)로 확인했다.
+struct CtxResource {
+    CtrlHdr hdr;
+    uint32_t resourceId;
+    uint32_t padding;
+};
+static_assert(sizeof(CtxResource) == 32, "virtio_gpu_ctx_resource");
+
+// VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB (feature::kResourceBlob)
+inline constexpr uint32_t kBlobMemHost3d = 0x0002;
+inline constexpr uint32_t kBlobFlagMappable = 0x0001;
+inline constexpr uint32_t kBlobFlagShareable = 0x0002;
+
+struct ResourceCreateBlob {
+    CtrlHdr hdr;
+    uint32_t resourceId;
+    uint32_t blobMem;
+    uint32_t blobFlags;
+    uint32_t nrEntries;
+    uint64_t blobId;
+    uint64_t size;
+};
+static_assert(sizeof(ResourceCreateBlob) == 56, "§5.7.6");
+
+// VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB. 응답은 RespMapInfo
+struct ResourceMapBlob {
+    CtrlHdr hdr;
+    uint32_t resourceId;
+    uint32_t padding;
+    uint64_t offset;
+};
+static_assert(sizeof(ResourceMapBlob) == 40, "§5.7.6");
+
+inline constexpr uint32_t kMapCacheMask = 0x0f;
+inline constexpr uint32_t kMapCacheCached = 0x01;
+inline constexpr uint32_t kMapCacheUncached = 0x02;
+inline constexpr uint32_t kMapCacheWriteCombine = 0x03;
+
+struct RespMapInfo {
+    CtrlHdr hdr;
+    uint32_t mapInfo;
+    uint32_t padding;
+};
+static_assert(sizeof(RespMapInfo) == 32, "§5.7.6");
+
+// VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB
+struct ResourceUnmapBlob {
+    CtrlHdr hdr;
+    uint32_t resourceId;
+    uint32_t padding;
+};
+static_assert(sizeof(ResourceUnmapBlob) == 32, "§5.7.6");
 
 // enum virtio_gpu_formats
 enum class Format : uint32_t {

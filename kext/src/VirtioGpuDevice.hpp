@@ -30,6 +30,7 @@
 
 #include <kern/thread_call.h>
 
+#include "vv/BlobTable.hpp"
 #include "vv/Capset.hpp"
 #include "vv/CommandSlots.hpp"
 #include "vv/Cursor.hpp"
@@ -37,6 +38,7 @@
 #include "vv/DirtyTiles.hpp"
 #include "vv/DisplayMode.hpp"
 #include "vv/GpuCommand.hpp"
+#include "vv/RangeAllocator.hpp"
 #include "vv/RenderContexts.hpp"
 #include "vv/VirtioFeatures.hpp"
 #include "vv/VirtioIrq.hpp"
@@ -45,6 +47,7 @@
 class IOCommandGate;
 class IOFilterInterruptEventSource;
 class IOInterruptEventSource;
+class IOMemoryMap;
 class IOPCIDevice;
 class IOTimerEventSource;
 class IOWorkLoop;
@@ -150,6 +153,30 @@ private:
     template <typename Action>
     IOReturn inGate(Action action);
     void publishRenderStats();
+
+    // blob (VirtioGpuDeviceBlob.cpp, WI-7.006, REQ-083). 모두 워크루프 밖에서 부른다.
+    bool allocateBlobState();
+    void freeBlobState();
+    // HOST3D blob을 만들어 컨텍스트에 붙인다. size는 page의 배수.
+    IOReturn createBlob(uint32_t context, uint32_t flags, uint64_t size, uint64_t blobId, uint32_t *handleOut,
+                        uint32_t *resourceIdOut);
+    // 호스트 메모리를 창에 놓고 task에 매핑한다. cacheOut은 kMapCache* 값.
+    IOReturn mapBlob(uint32_t context, uint32_t handle, task_t task, mach_vm_address_t *addressOut, uint64_t *sizeOut,
+                     uint32_t *cacheOut);
+    // task의 매핑을 먼저 없애고 호스트 매핑을 해제한다.
+    IOReturn unmapBlob(uint32_t context, uint32_t handle);
+    IOReturn freeBlob(uint32_t context, uint32_t handle);
+    void releaseBlobs(uint32_t context);
+    // 장치 reset 전에 task의 매핑을 모두 없앤다. 게이트(워크루프) 안에서 부른다.
+    void revokeBlobMappings();
+    void inGateRevokeBlobs();
+    // 호스트 쪽 매핑 명령. 해제에 실패하면 창 범위를 다시 쓰지 않는다.
+    IOReturn hostMapBlob(uint32_t context, uint32_t resourceId, uint64_t offset, uint32_t *cacheOut);
+    IOReturn hostUnmapBlob(uint32_t context, uint32_t resourceId);
+    IOReturn sendContextResource(vv::virtio::gpu::CtrlType type, uint32_t context, uint32_t resourceId);
+    uint32_t allocateBlobId();
+    // 호스트 공유 메모리로 생성·매핑·해제를 count번 반복하는 자체 시험 (root, setProperties VVBlobTest).
+    IOReturn runBlobTest(uint32_t count);
     // 빈 제출로 컨텍스트·fence 경로를 count번 반복하는 자체 시험 (root, setProperties VVRenderTest).
     IOReturn runRenderTest(uint32_t count);
     void startTimers();
@@ -180,14 +207,15 @@ private:
     // 명령 하나를 보내고 완료를 기다린다. 응답을 response에 복사하고 장치가 쓴 길이를 written에 남긴다.
     IOReturn submitCommand(const void *request, uint32_t requestBytes, void *response, uint32_t responseBytes,
                            uint32_t *written,
-                           vv::virtio::SlotClass slotClass = vv::virtio::SlotClass::Display);
+                           vv::virtio::SlotClass slotClass, uint32_t timeoutMs);
     static IOReturn gatedSubmit(OSObject *owner, void *request, void *response, void *lengths, void *written);
+    // timeoutMs가 0이면 kCommandTimeoutMs. 더 길게 주면 그동안 다른 명령의 기한도 늘린다 (WI-7.006).
     // 명령을 보내고 응답 길이·type을 검사한다 (WI-2.001). 실패하면 명령 이름·logArg·응답 이름을 로그로 남긴다.
     // 워크루프 스레드에서 부르면 교착되므로 거절한다(kIOReturnNotPermitted). resultOut은 선택.
     IOReturn sendCommand(const void *request, uint32_t requestBytes, void *response, uint32_t responseBytes,
                          vv::virtio::gpu::CtrlType expected, uint32_t logArg,
                          vv::virtio::gpu::CommandResult *resultOut = nullptr,
-                         vv::virtio::SlotClass slotClass = vv::virtio::SlotClass::Display);
+                         vv::virtio::SlotClass slotClass = vv::virtio::SlotClass::Display, uint32_t timeoutMs = 0);
     // 응답이 헤더(RESP_OK_NODATA)뿐인 명령.
     IOReturn sendNodataCommand(const void *request, uint32_t requestBytes, uint32_t logArg,
                                vv::virtio::gpu::CommandResult *resultOut = nullptr);
@@ -305,6 +333,18 @@ private:
     uint32_t mRenderCompleted = 0;
     uint32_t mRenderErrors = 0;
     volatile SInt32 mRenderTestActive = 0;
+    // blob (WI-7.006). 표와 창 할당기는 게이트 안에서만 만진다.
+    vv::render::Blob *mBlobStorage = nullptr;
+    vv::RangeAllocator::Range *mWindowRanges = nullptr;
+    IOMemoryMap **mBlobMaps = nullptr;  // 번호는 BlobTable과 같다
+    vv::render::BlobTable mBlobs;
+    vv::RangeAllocator mWindow;
+    uint32_t mBlobIdSeed = 0;
+    bool mBlobIdSeeded = false;
+    volatile SInt32 mBlobIdCounter = 0;
+    // 오래 걸리는 명령(blob 매핑·해제)이 장치에 걸려 있는 수와, 끝난 횟수
+    uint32_t mBlockingCommands = 0;
+    uint32_t mBlockingFinished = 0;
 
     IOTimerEventSource *mStatusTimer = nullptr;
     IOTimerEventSource *mPollTimer = nullptr;

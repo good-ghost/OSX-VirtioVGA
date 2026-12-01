@@ -13,6 +13,9 @@ inline constexpr size_t kSummaryBytes = 128;
 
 // 명령 응답 대기 한도 (REQ-024). QEMU는 수 ms 안에 응답하므로 넉넉히 잡는다.
 inline constexpr uint32_t kCommandTimeoutMs = 1000;
+// blob 매핑·해제의 응답 한도 (WI-7.006). QEMU는 unmap이 끝날 때까지 명령 처리를 멈추므로 더 길게 잡는다.
+// 그동안 다른 명령의 기한도 늘린다(gatedSubmit).
+inline constexpr uint32_t kBlobMapTimeoutMs = 5000;
 // 동시에 보내는 2D 명령 수 (REQ-024: 하나씩). 명령 버퍼는 슬롯마다 하나다 (WI-7.002).
 inline constexpr uint32_t kDisplaySlotCount = 1;
 // 슬롯의 명령 버퍼: 앞쪽에 요청, kResponseOffset부터 응답. 가장 큰 응답(RespEdid, 1056바이트)도 들어간다.

@@ -45,13 +45,15 @@ IOReturn toIOReturn(v::gpu::CommandResult result, IOReturn transportError)
 } // namespace
 
 IOReturn VirtioGpuDevice::submitCommand(const void *request, uint32_t requestBytes, void *response,
-                                       uint32_t responseBytes, uint32_t *written, v::SlotClass slotClass)
+                                       uint32_t responseBytes, uint32_t *written, v::SlotClass slotClass,
+                                       uint32_t timeoutMs)
 {
     if (mGate == nullptr || request == nullptr || response == nullptr || requestBytes == 0 ||
         requestBytes > kMaxRequestBytes || responseBytes > kCommandBufferBytes - kResponseOffset) {
         return kIOReturnBadArgument;
     }
-    uint32_t lengths[3] = {requestBytes, responseBytes, static_cast<uint32_t>(slotClass)};
+    uint32_t lengths[4] = {requestBytes, responseBytes, static_cast<uint32_t>(slotClass),
+                           timeoutMs != 0 ? timeoutMs : kCommandTimeoutMs};
     return mGate->runAction(&VirtioGpuDevice::gatedSubmit, const_cast<void *>(request), response, lengths, written);
 }
 
@@ -62,6 +64,16 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
         return kIOReturnNotReady;
     }
     const auto slotClass = static_cast<v::SlotClass>(static_cast<uint32_t *>(lengths)[2]);
+    const uint32_t timeoutMs = static_cast<uint32_t *>(lengths)[3];
+    const bool blocking = timeoutMs > kCommandTimeoutMs;
+    // QEMU는 blob unmap이 끝날 때까지 명령 처리를 멈춘다. 그 뒤에 줄 선 명령이 늦는 것은 고장이 아니므로, 그런 명령이
+    // 걸려 있거나 방금 끝났으면 기한을 다시 준다. 걸린 명령에는 자기 기한이 있어 끝없이 늘어나지 않는다.
+    uint32_t blockingSeen = self->mBlockingFinished;
+    auto mayExtend = [self, blocking, &blockingSeen]() {
+        const bool extend = !blocking && (self->mBlockingCommands != 0 || self->mBlockingFinished != blockingSeen);
+        blockingSeen = self->mBlockingFinished;
+        return extend;
+    };
     uint32_t slot = self->mSlots.acquire(slotClass);
     if (slot == v::kNoSlot) {
         // 다른 스레드의 명령이 응답을 기다리는 중이다 (commandSleep 동안 게이트가 풀리므로 들어올 수 있다).
@@ -74,6 +86,10 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
                 return kIOReturnNotReady;
             }
             if (self->mGate->commandSleep(&self->mSlotFreed, waitDeadline, THREAD_UNINT) == kIOReturnTimeout) {
+                if (mayExtend()) {
+                    clock_interval_to_deadline(kCommandTimeoutMs * 2, kMillisecondScale, &waitDeadline);
+                    continue;
+                }
                 // 기한이 지난 순간에 비었을 수 있으니 한 번 더 본다.
                 slot = self->mSlots.acquire(slotClass);
                 break;
@@ -122,17 +138,26 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
     self->mTransport->notifyQueue(queue);
 
     AbsoluteTime deadline = 0;
-    clock_interval_to_deadline(kCommandTimeoutMs, kMillisecondScale, &deadline);
+    clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
+    self->mBlockingCommands += blocking ? 1 : 0;
     while (self->mSlots.state(slot) == v::SlotState::InFlight) {
         // commandSleep은 깨워지면 kIOReturnSuccess, 기한이 지나면 kIOReturnTimeout을 돌려준다.
         if (self->mGate == nullptr ||
             self->mGate->commandSleep(&self->mSlotEvents[slot], deadline, THREAD_UNINT) == kIOReturnTimeout) {
+            if (self->mGate != nullptr && mayExtend()) {
+                clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);
+                continue;
+            }
             break;
         }
     }
+    if (blocking) {
+        --self->mBlockingCommands;
+        ++self->mBlockingFinished;
+    }
     if (self->mSlots.state(slot) == v::SlotState::InFlight) {
         ++self->mCommandTimeouts;
-        VV_LOG_ERR("gpu: command timed out after %u ms (head %u)", kCommandTimeoutMs, head);
+        VV_LOG_ERR("gpu: command timed out after %u ms (head %u)", timeoutMs, head);
         // 장치가 명령을 쥐고 있어 링을 더 쓸 수 없다. reset으로 되찾는다 (게이트 안이라 확인 명령은 미뤄진다).
         self->recoverDevice("command-timeout");
         releaseSlot();
@@ -183,7 +208,8 @@ void VirtioGpuDevice::abortCommands()
 
 IOReturn VirtioGpuDevice::sendCommand(const void *request, uint32_t requestBytes, void *response,
                                      uint32_t responseBytes, v::gpu::CtrlType expected, uint32_t logArg,
-                                     v::gpu::CommandResult *resultOut, v::SlotClass slotClass)
+                                     v::gpu::CommandResult *resultOut, v::SlotClass slotClass,
+                                     uint32_t timeoutMs)
 {
     const uint32_t commandType = static_cast<const v::gpu::CtrlHdr *>(request)->type;
     const char *commandName = v::gpu::ctrlTypeName(commandType);
@@ -199,7 +225,7 @@ IOReturn VirtioGpuDevice::sendCommand(const void *request, uint32_t requestBytes
         return kIOReturnNotPermitted;
     }
     uint32_t written = 0;
-    const IOReturn submitted = submitCommand(request, requestBytes, response, responseBytes, &written, slotClass);
+    const IOReturn submitted = submitCommand(request, requestBytes, response, responseBytes, &written, slotClass, timeoutMs);
     if (submitted != kIOReturnSuccess) {
         ++mCommandErrors;
         VV_LOG_ERR("gpu: %s arg=0x%x not completed: 0x%x", commandName, logArg, submitted);

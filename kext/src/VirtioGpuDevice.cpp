@@ -324,6 +324,8 @@ void VirtioGpuDevice::recoverDevice(const char *reason)
     setProperty("VVLastRecoveryReason", reason);
     VV_LOG_ERR("gpu: recovering device (%s), attempt %u/%u", reason, mRecoveries, v::kMaxRecoveries);
 
+    // 장치가 reset되면 blob의 호스트 메모리가 창에서 사라질 수 있다. task가 빈 주소를 읽지 않도록 매핑부터 없앤다.
+    revokeBlobMappings();
     // 장치가 큐 메모리를 더 쓰지 않도록 먼저 reset하고, 걸려 있던 명령은 버린다.
     mTransport->reset();
     abortCommands();
@@ -347,6 +349,7 @@ void VirtioGpuDevice::giveUpDevice(const char *reason)
     mGivenUp = true;
     VV_LOG_ERR("gpu: giving up on device: %s", reason);
     setProperty("VVInitResult", reason);
+    revokeBlobMappings();
     if (mTransport != nullptr) {
         mTransport->addStatus(v::status::kFailed);
         mTransport->reset();
@@ -765,6 +768,9 @@ void VirtioGpuDevice::failDevice(const char *reason)
 void VirtioGpuDevice::releaseDevice()
 {
     stopTimers();
+    if (mGate != nullptr) {
+        inGateRevokeBlobs();
+    }
     // 장치가 큐 메모리를 더 쓰지 않도록 reset을 먼저 한다. reset 뒤에는 인터럽트도 오지 않는다.
     if (mTransport != nullptr) {
         mTransport->reset();
@@ -797,6 +803,7 @@ void VirtioGpuDevice::releaseDevice()
         mRenderBuffer->release();
         mRenderBuffer = nullptr;
     }
+    freeBlobState();
     releaseCursor();
     releaseShadow();
 }

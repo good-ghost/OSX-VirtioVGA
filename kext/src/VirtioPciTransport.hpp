@@ -14,6 +14,7 @@
 
 class IOPCIDevice;
 class VirtioQueue;
+class IODeviceMemory;
 class IOMemoryMap;
 
 class VirtioPciTransport : public OSObject {
@@ -30,6 +31,9 @@ public:
     vv::virtio::pci::SharedRegionError findSharedRegion(uint8_t id, vv::virtio::pci::SharedRegion &out) const;
     // 영역이 시작하는 물리 주소 (진단용). BAR가 없으면 0.
     uint64_t physicalAddress(const vv::virtio::pci::SharedRegion &region) const;
+    // 영역 안의 일부를 가리키는 메모리 (호출자가 release). 범위를 벗어나면 nullptr.
+    IODeviceMemory *copySharedMemory(const vv::virtio::pci::SharedRegion &region, uint64_t offset,
+                                     uint64_t length) const;
 
     // 영역 안의 오프셋만 허용한다. 범위를 벗어나면 0을 돌려주고 false를 out에 남긴다.
     uint8_t commonRead8(uint32_t offset, bool *ok = nullptr) const;

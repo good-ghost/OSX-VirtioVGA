@@ -1,5 +1,6 @@
 #include "VirtioPciTransport.hpp"
 
+#include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/pci/IOPCIDevice.h>
 
@@ -95,6 +96,16 @@ uint64_t VirtioPciTransport::physicalAddress(const p::SharedRegion &region) cons
 {
     IODeviceMemory *memory = mPci->getDeviceMemoryWithRegister(barRegister(region.bar));
     return memory != nullptr ? memory->getPhysicalAddress() + region.offset : 0;
+}
+
+IODeviceMemory *VirtioPciTransport::copySharedMemory(const p::SharedRegion &region, uint64_t offset,
+                                                     uint64_t length) const
+{
+    if (length == 0 || offset > region.length || length > region.length - offset) {
+        return nullptr;
+    }
+    IODeviceMemory *memory = mPci->getDeviceMemoryWithRegister(barRegister(region.bar));
+    return memory != nullptr ? IODeviceMemory::withSubRange(memory, region.offset + offset, length) : nullptr;
 }
 
 bool VirtioPciTransport::mapRegion(const p::Region &region)

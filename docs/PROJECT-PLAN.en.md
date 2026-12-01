@@ -297,8 +297,8 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
 | [X]    | WI-7.003  | Shared memory capability, window allocator | 1.5 |
 | [X]    | WI-7.004  | Feature negotiation, capset query | 1 |
 | [X]    | WI-7.004b | Recreate the scanout resource after a device reset (T-07) | 0.5 |
-| [ ]    | WI-7.005  | Contexts, submission, fence timelines | 3 |
-| [ ]    | WI-7.006  | Blob creation, mapping, release and lifetime management | 3 |
+| [X]    | WI-7.005  | Contexts, submission, fence timelines | 3 |
+| [X]    | WI-7.006  | Blob creation, mapping, release and lifetime management | 3 |
 | [ ]    | WI-7.007  | User client, access limits, input validation | 2.5 |
 | [ ]    | WI-7.008  | Test tools; kill, random input and reset tests | 3 |
 
@@ -321,10 +321,11 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
   - [X] In the simulated reset, the screen comes back without waiting for a window size event and the driver reports 0 errors — 2026-12-01, 0.9.6: the screen was normal before the window was resized with 3D both on and off (user visual check). 0 errors with 3D on. With 3D off, 1 error from a command aborted by the reset while in progress (the abort handling works as intended)
 - WI-7.005
   - [X] No errors in 1000 context creations and destructions — 2026-12-01 overlay, 0.9.6: render-test 10 + 250 loops passed (1040 contexts, 4160 submissions), 4160 completed; 0 zombies, errors, timeouts and recoveries. Completion of 16 empty submissions took 6.1 ms on average and 12.5 ms at most (consistent with the 10 ms check interval). Queue 64 with 3D off, 256 with it on
-  - [ ] Fence timeline unit tests pass and there is no device reset during long work — 12 unit tests pass (138 in total), kext 0.9.6. Long GPU work needs the Vulkan driver, so it is checked in WI-8.003
+  - [X] Fence timeline unit tests pass — 12 pass (138 in total), kext 0.9.6
+  - [-] ~~There is no device reset during long work~~ — moved to WI-8.003 (user decision 2026-12-01, "move it and start" (옮기고 시작)). Long work needs the Vulkan driver
 - WI-7.006
-  - [ ] After 1000 blob creations, mappings and releases, window usage returns to the starting value
-  - [ ] Writes and reads of mapped memory match (V-03)
+  - [X] After 1000 blob creations, mappings and releases, window usage returns to the starting value — 10 unit tests added (148 in total), kext 0.9.7. 2026-12-01 overlay: blob-test with 1, 10 and 1000 loops passed (2 blobs and 3 mappings per loop, 5 min 55 s for 1000), `blobs=0 mapped=0 stuck=0 window=0`, 0 timeouts, errors and recoveries. 1000 loops after restarting macOS with QEMU kept running also passed, with no QEMU abort (V-11)
+  - [X] Writes and reads of mapped memory match (V-03) — 0 mismatches; the same content after mapping again at another place in the window. Speed is 29 ms per MiB written and 42 ms read, which looks like uncached access (T-11)
 - WI-7.007
   - [ ] Only root and the console user can open it
   - [ ] Boundary value tests of all calls return errors with no panic
@@ -346,6 +347,7 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
   - [ ] Creates a Vulkan instance and device with the macOS renderer backend
 - WI-8.003
   - [ ] Passed AC-13
+  - [ ] There is no device reset during long GPU work (moved from WI-7.005)
 - WI-8.004
   - [ ] Recorded performance (including fence latency)
   - [ ] Passed NFR-016 (24 hours)
@@ -451,5 +453,7 @@ The requirements were not changed. After measuring in the relevant WI, a require
 | T-06 | When booting with a 640×480 window, that size is registered as a dynamic mode. After the window grows, the driver removes it from the list (0.9.1 log: `mode list rebuilt (10 modes)`) but WindowServer keeps it. Switching to it is ignored without an error (measured on 0.9.1 and 0.9.2, 2026-11-30). Other modes are not affected. Whether to fix it is not decided | — |
 | T-07 | After device reset recovery the scanout resource number is kept. The cursor learns of the loss from the recovery count, but the scanout only from transfer errors. QEMU 10.0.13 `virtio-vga-gl` gives no error for TRANSFER and FLUSH on a missing resource (checked in the source), so it is not recreated by itself. In the 2026-11-30 test, the reset changed the window size, the mode was set again and a new resource was connected; UNREF of the old number left 1 error. The problem also exists in 0.9.1. Fixed in 0.9.5. On 2026-12-01 with 0.9.6 (3D on), a new resource was connected right after `scanout resource 4 lost by device reset` without a window size event, with 0 driver errors. In a reset with 3D off, 1 transfer in progress was aborted by the reset (`kIOReturnAborted`), leaving 1 error, and then a new resource was connected. In both cases the screen came back before the window was resized (user visual check) — **resolved** | WI-7.004b |
 | T-08 | With 0.9.4 (3D on) booted with a 1280×800 window, macOS did not show 1x modes of 1440×900 and above, so there were 10 modes instead of 18, and restoring the original mode (1600×900 1x) failed with `error 1000`. 0.9.1 booted at 640×480 has the 1x modes. On 2026-12-01 with 0.9.6, booting at 1280×800 with 3D off gave the same 10 modes and the same restore failure, so it is **confirmed to be unrelated to 3D**. The cause was not investigated | — |
-| T-09 | In the boot that simulated a device reset with 3D on, host QEMU (GTK) printed many `Gdk-WARNING: eglMakeCurrent failed` lines (the beginning was not kept, so the start time and count are unknown). On 2026-12-01 with 0.9.6 there were 77734 lines with 3D on and 46069 with it off, so they occur **regardless of 3D**. The first error came after boot and login (user report), assumed to match the simulated reset (30 seconds after start); not checked whether a boot without a reset also causes them. The screen was also normal in the 0.9.6 reset test. In the 2026-11-30 test the screen and cursor came back normally (user visual check) | WI-7.008 |
+| T-09 | In the boot that simulated a device reset with 3D on, host QEMU (GTK) printed many `Gdk-WARNING: eglMakeCurrent failed` lines (the beginning was not kept, so the start time and count are unknown). On 2026-12-01 with 0.9.6 there were 77734 lines with 3D on and 46069 with it off, so they occur **regardless of 3D**. The first error came after boot and login (user report), assumed to match the simulated reset (30 seconds after start); a 0.9.7 boot without a reset (2026-12-01, including a macOS restart) had 0 lines, so they occur **only with a simulated device reset**. The screen was also normal in the 0.9.6 reset test. In the 2026-11-30 test the screen and cursor came back normally (user visual check) | WI-7.008 |
 | T-10 | The user reports (2026-12-01) that in boots with a simulated reset (3D on and off), resizing the window makes it return to its original size. Not checked whether automatic resolution switching (WI-6.001) stops working after a reset, or whether a boot without a reset behaves the same | WI-7.008 |
+| T-11 | Access to a mapped blob is slow: about 112 ns per 4-byte write and 161 ns per read (measured on 0.9.7). The device reported cached (1) and the driver mapped it with `kIOMapCopybackCache`, so it must be determined whether the actual attribute of the guest mapping is uncached or the problem is on the host. If not solved, Vulkan performance drops greatly | WI-7.006b |
+| T-12 | One host unmap (`UNMAP_BLOB`) takes about 77 ms, during which QEMU does not process display commands either (measured on 0.9.7, V-06). Frequent unmapping can make the screen stutter. Reusing mappings instead of unmapping right away should be considered | WI-7.006b |

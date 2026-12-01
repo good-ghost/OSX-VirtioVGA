@@ -1,5 +1,6 @@
 // VirtioGpuDevice 설정을 실행 중에 바꾸는 측정용 도구 (WI-4.004).
 // 사용법: vvctl dirty <0|1> [tile]
+//        vvctl blob-test <횟수>     (WI-7.006, vvideo_3d=1일 때. 결과는 VVBlobTest 속성)
 //        vvctl render-test <횟수>   (WI-7.005, vvideo_3d=1일 때. 결과는 VVRenderTest 속성)
 // 드라이버는 root의 요청만 받는다 (VirtioGpuDevice::setProperties, kIOClientPrivilegeAdministrator).
 #include <CoreFoundation/CoreFoundation.h>
@@ -11,7 +12,7 @@
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: vvctl dirty <0|1> [tile]\n       vvctl render-test <count>\n");
+    fprintf(stderr, "usage: vvctl dirty <0|1> [tile]\n       vvctl render-test|blob-test <count>\n");
     return 2;
 }
 
@@ -52,7 +53,8 @@ int main(int argc, char **argv)
 {
     long enabled = 0;
     long tile = 0;
-    const int renderTest = argc == 3 && strcmp(argv[1], "render-test") == 0;
+    const int blobTest = argc == 3 && strcmp(argv[1], "blob-test") == 0;
+    const int renderTest = blobTest || (argc == 3 && strcmp(argv[1], "render-test") == 0);
     if (renderTest) {
         if (!parseUnsigned(argv[2], &enabled) || enabled == 0 || enabled > INT32_MAX) {
             return usage();
@@ -72,7 +74,7 @@ int main(int argc, char **argv)
                                                             &kCFTypeDictionaryValueCallBacks);
     int enabledValue = (int)enabled;
     CFNumberRef enabledNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &enabledValue);
-    CFDictionarySetValue(dict, renderTest ? CFSTR("VVRenderTest") : CFSTR("VVDirtyFlush"), enabledNumber);
+    CFDictionarySetValue(dict, blobTest ? CFSTR("VVBlobTest") : renderTest ? CFSTR("VVRenderTest") : CFSTR("VVDirtyFlush"), enabledNumber);
     CFRelease(enabledNumber);
     if (tile != 0) {
         int tileValue = (int)tile;
@@ -88,7 +90,7 @@ int main(int argc, char **argv)
         return 1;
     }
     if (renderTest) {
-        printf("render-test=%ld passed\n", enabled);
+        printf("%s=%ld passed\n", argv[1], enabled);
         return 0;
     }
     printf("dirty=%ld%s\n", enabled, tile != 0 ? " (tile set)" : "");

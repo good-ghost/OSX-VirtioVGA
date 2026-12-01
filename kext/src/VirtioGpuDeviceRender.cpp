@@ -1,6 +1,6 @@
 // VirtioGpuDevice의 3D(Venus) 부분. boot-arg `vvideo_3d=1`일 때만 쓴다.
 // WI-7.004: feature 협상 결과와 capset (REQ-080, REQ-081).
-// WI-7.005: 컨텍스트, 명령 제출, fence timeline (REQ-082, REQ-084). blob과 user client는 이후 WI에서 더한다.
+// WI-7.005: 컨텍스트, 명령 제출, fence timeline (REQ-082, REQ-084). blob은 VirtioGpuDeviceBlob.cpp에 있다.
 //
 // 제출은 fence를 달아 보내고 응답을 기다리지 않는다. 장치는 GPU 작업이 끝나야 응답하므로 시간 제한으로 장치를
 // reset하지 않는다 (REQ-024 v1.5). QEMU 10.0.13은 fence를 만들지 못해도 오류를 알리지 않으므로 응답이 영영 오지
@@ -8,7 +8,7 @@
 #include "VirtioGpuDevice.hpp"
 #include "VirtioGpuDevicePrivate.hpp"
 
-#include <IOKit/IOCommandGate.h>
+#include "VirtioGpuDeviceGate.hpp"
 
 #include "VVDmaBuffer.hpp"
 #include "VVLog.hpp"
@@ -123,17 +123,6 @@ void VirtioGpuDevice::publishRender()
     VV_LOG_INFO("gpu: render %s", summary);
 }
 
-template <typename Action>
-IOReturn VirtioGpuDevice::inGate(Action action)
-{
-    if (mGate == nullptr) {
-        return kIOReturnNotReady;
-    }
-    return mGate->runAction(
-        [](OSObject *, void *argument, void *, void *, void *) -> IOReturn { return (*static_cast<Action *>(argument))(); },
-        &action);
-}
-
 void VirtioGpuDevice::prepareRender()
 {
     if (mRenderDecision != v::RenderDecision::Enabled || mCapsetStatus != v::gpu::CapsetStatus::Ready) {
@@ -147,6 +136,8 @@ void VirtioGpuDevice::prepareRender()
     } else if (mRenderBuffer = VVDmaBuffer::withLength(size_t{kRenderSlotBytes} * kRenderSlotCount);
                mRenderBuffer == nullptr) {
         failure = "buffer";
+    } else if (!allocateBlobState()) {
+        failure = "blob-state";
     } else if (inGate([this]() {
                    return mSlots.configure(kDisplaySlotCount, kRenderSlotCount) ? kIOReturnSuccess : kIOReturnBusy;
                }) != kIOReturnSuccess) {
@@ -162,7 +153,7 @@ bool VirtioGpuDevice::isRenderReady() const
 {
     return !mStopping && !mGivenUp && mTransport != nullptr && mGate != nullptr && mRenderBuffer != nullptr &&
            mRenderDecision == v::RenderDecision::Enabled && mCapsetStatus == v::gpu::CapsetStatus::Ready &&
-           mSlots.renderSlots() != 0;
+           mBlobStorage != nullptr && mSlots.renderSlots() != 0;
 }
 
 IOReturn VirtioGpuDevice::createRenderContext(uint32_t *indexOut)
@@ -225,6 +216,8 @@ void VirtioGpuDevice::destroyRenderContext(uint32_t index)
         ++mRenderErrors;
         VV_LOG_ERR("gpu: context %u destroyed with %u pending submits", RenderContexts::deviceId(index), remaining);
     }
+    // 매핑을 먼저 없앤 뒤 컨텍스트를 없앤다 (VENUS-DESIGN §4.5).
+    releaseBlobs(index);
     if (isRenderReady()) {
         // reset으로 이미 없어진 컨텍스트여도 해롭지 않다: 이 번호는 finishClose 전까지 다시 쓰지 않는다.
         v::gpu::CtrlHdr request{};
@@ -381,10 +374,14 @@ void VirtioGpuDevice::publishRenderStats()
     if (mRenderDecision != v::RenderDecision::Enabled) {
         return;
     }
-    char summary[kSummaryBytes];
-    snprintf(summary, sizeof(summary), "contexts=%u zombies=%u submitted=%u completed=%u errors=%u",
+    char summary[kSummaryBytes * 2];
+    snprintf(summary, sizeof(summary),
+             "contexts=%u zombies=%u submitted=%u completed=%u errors=%u blobs=%u mapped=%u stuck=%u window=%llu/%llu",
              mContexts.count(vv::render::ContextState::Active), mContexts.count(vv::render::ContextState::Zombie),
-             mRenderSubmitted, mRenderCompleted, mRenderErrors);
+             mRenderSubmitted, mRenderCompleted, mRenderErrors,
+             mBlobs.capacity() - mBlobs.count(vv::render::BlobState::Free),
+             mBlobs.count(vv::render::BlobState::Mapped), mBlobs.count(vv::render::BlobState::Stuck),
+             mWindow.usedBytes(), mWindow.size());
     setProperty("VVRenderStats", summary);
 }
 

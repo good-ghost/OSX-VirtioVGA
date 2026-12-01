@@ -125,7 +125,8 @@ private:
     void releaseQueues();
     static void deferredDisplayQuery(thread_call_param_t owner, thread_call_param_t);
     static void testResetFired(OSObject *owner, IOTimerEventSource *sender);
-    // 실행 중 reset 시험 (WI-7.008, root, setProperties VVTestReset). 1 = 외부 reset 흉내, 2 = 드라이버가 스스로 복구.
+    // 실행 중 reset 시험 (WI-7.008, root, setProperties VVTestReset). 1 = 외부 reset 흉내, 2 = 드라이버가 스스로 복구,
+    // 3 = 복구가 일어날 때까지 controlq를 장치에 알리지 않아 명령 시간 초과를 일으킴 (T-13).
     IOReturn runResetTest(uint32_t kind);
     bool prepareInterrupts();
     bool prepareMsix();
@@ -361,6 +362,7 @@ private:
     IOTimerEventSource *mStatusTimer = nullptr;
     IOTimerEventSource *mPollTimer = nullptr;
     IOTimerEventSource *mTestResetTimer = nullptr;
+    bool mTestMuteControl = false;  // 시험: 복구 때까지 controlq를 알리지 않는다
     thread_call_t mDisplayQueryCall = nullptr;
     thread_call_t mPatternCall = nullptr;
     IOTimerEventSource *mPatternTimer = nullptr;

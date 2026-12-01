@@ -1,6 +1,6 @@
 // VirtioGpuDevice 설정을 실행 중에 바꾸는 측정용 도구 (WI-4.004).
 // 사용법: vvctl dirty <0|1> [tile]
-//        vvctl reset <1|2>          (WI-7.008 시험: 1 = 외부 reset 흉내, 2 = 드라이버 복구. 부팅당 3회까지)
+//        vvctl reset <1|2|3>        (WI-7.008 시험: 1 = 외부 reset 흉내, 2 = 드라이버 복구, 3 = 명령 시간 초과. 10분에 3회까지)
 //        vvctl blob-test <횟수>     (WI-7.006, vvideo_3d=1일 때. 결과는 VVBlobTest 속성)
 //        vvctl render-test <횟수>   (WI-7.005, vvideo_3d=1일 때. 결과는 VVRenderTest 속성)
 // 드라이버는 root의 요청만 받는다 (VirtioGpuDevice::setProperties, kIOClientPrivilegeAdministrator).
@@ -13,7 +13,7 @@
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: vvctl dirty <0|1> [tile]\n       vvctl render-test|blob-test <count>\n       vvctl reset <1|2>\n");
+    fprintf(stderr, "usage: vvctl dirty <0|1> [tile]\n       vvctl render-test|blob-test <count>\n       vvctl reset <1|2|3>\n");
     return 2;
 }
 

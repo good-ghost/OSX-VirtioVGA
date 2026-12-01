@@ -344,7 +344,9 @@ IOReturn VirtioGpuDevice::submitRender(uint32_t index, uint32_t ring, const void
         }
         mRenderSubmits[slot] = RenderSubmit{true, index, ring, sequence};
         ++mRenderSubmitted;
-        mTransport->notifyQueue(queue);
+        if (!mTestMuteControl) {
+            mTransport->notifyQueue(queue);
+        }
         *sequenceOut = sequence;
         return kIOReturnSuccess;
     });
@@ -420,16 +422,20 @@ IOReturn VirtioGpuDevice::runResetTest(uint32_t kind)
 {
     constexpr uint32_t kExternalReset = 1;
     constexpr uint32_t kDriverRecovery = 2;
-    if (kind != kExternalReset && kind != kDriverRecovery) {
+    constexpr uint32_t kMuteControl = 3;
+    if (kind < kExternalReset || kind > kMuteControl) {
         return kIOReturnBadArgument;
     }
     return inGate([this, kind]() -> IOReturn {
         if (mTransport == nullptr || mGivenUp || !v::mayRecover(mRecentRecoveries)) {
             return kIOReturnNotReady;  // 한도를 넘으면 화면을 잃으므로 시험하지 않는다
         }
-        VV_LOG_INFO("gpu: test: reset requested (%s)", kind == kExternalReset ? "external" : "recovery");
+        VV_LOG_INFO("gpu: test: reset requested (%s)",
+                    kind == kExternalReset ? "external" : kind == kDriverRecovery ? "recovery" : "mute");
         if (kind == kExternalReset) {
             mTransport->reset();  // 상태 감시가 잃은 것을 알아채고 복구한다
+        } else if (kind == kMuteControl) {
+            mTestMuteControl = true;  // 화면 전송이 시간 초과되어 복구한다
         } else {
             recoverDevice("test");
         }

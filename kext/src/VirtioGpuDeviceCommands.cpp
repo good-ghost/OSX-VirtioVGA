@@ -135,7 +135,9 @@ IOReturn VirtioGpuDevice::gatedSubmit(OSObject *owner, void *request, void *resp
         return kIOReturnInternalError;
     }
     ++self->mCommandsSent;
-    self->mTransport->notifyQueue(queue);
+    if (!self->mTestMuteControl) {
+        self->mTransport->notifyQueue(queue);
+    }
 
     AbsoluteTime deadline = 0;
     clock_interval_to_deadline(timeoutMs, kMillisecondScale, &deadline);

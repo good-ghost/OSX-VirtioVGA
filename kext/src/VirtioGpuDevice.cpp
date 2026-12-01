@@ -329,6 +329,7 @@ void VirtioGpuDevice::recoverDevice(const char *reason)
         return;
     }
     mLastRecoveryMs = nowMs;
+    mTestMuteControl = false;
     ++mRecentRecoveries;
     ++mRecoveries;
     setProperty("VVRecoveries", mRecoveries, 32);

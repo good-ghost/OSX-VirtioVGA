@@ -31,6 +31,9 @@ rm -rf "$PKG_DIR"
 mkdir -p "$STAGE/Library/Extensions" "$SUPPORT" "$STAGE/Library/LaunchAgents"
 ditto --norsrc --noextattr "$ROOT/build/VirtioVGA.kext" "$STAGE/Library/Extensions/VirtioVGA.kext"
 ditto --norsrc --noextattr "$ROOT/build/VirtioVGANdrvBlocker.kext" "$SUPPORT/VirtioVGANdrvBlocker.kext"
+# 디버그 심볼 표에 빌드한 사람의 폴더 경로가 남는다(0.9.1 pkg에서 확인). 코드와 UUID는 바뀌지 않고, 분석용 dSYM은 build/에 있다.
+strip -S "$STAGE/Library/Extensions/VirtioVGA.kext/Contents/MacOS/VirtioVGA" \
+    "$SUPPORT/VirtioVGANdrvBlocker.kext/Contents/MacOS/VirtioVGANdrvBlocker"
 install -m 755 "$ROOT/packaging/opencore-setup.sh" "$SUPPORT/opencore-setup.sh"
 install -m 755 "$ROOT/packaging/uninstall.sh" "$SUPPORT/uninstall.sh"
 clang -Wall -Wextra -Werror -O2 -mmacosx-version-min=$MIN_MACOS -framework IOKit -framework CoreFoundation \
@@ -38,6 +41,12 @@ clang -Wall -Wextra -Werror -O2 -mmacosx-version-min=$MIN_MACOS -framework IOKit
 swiftc -O -target x86_64-apple-macos$MIN_MACOS -o "$SUPPORT/vvresize" "$ROOT/tools/vvresize.swift"
 install -m 644 "$ROOT/packaging/resources/local.virtiovga.vvresize.plist" "$STAGE/Library/LaunchAgents/"
 plutil -lint "$STAGE/Library/LaunchAgents/local.virtiovga.vvresize.plist"
+
+if grep -rqaF "$HOME" "$STAGE"; then
+    print -u2 "패키지에 넣을 파일에 홈 폴더 경로가 남아 있다:"
+    grep -rlaF "$HOME" "$STAGE" >&2
+    exit 1
+fi
 
 # 확장 속성(com.apple.provenance 등)이 남으면 pkg에 ._ 파일(AppleDouble)이 함께 들어간다(0.9.0 첫 빌드에서 확인).
 xattr -cr "$STAGE"

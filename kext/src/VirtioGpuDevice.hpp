@@ -175,6 +175,9 @@ private:
     static void deferredFlushLoop(thread_call_param_t owner, thread_call_param_t);
     void runFlushLoop();
     bool setUpScanoutResource();
+    // 장치 reset으로 잃은 scanout resource를 잊는다(장치에는 이미 없으므로 명령을 보내지 않는다). 잊었으면 true.
+    // 전송 오류만으로는 알 수 없다: QEMU의 virgl 경로는 없는 resource로 전송해도 오류를 주지 않는다 (T-07).
+    bool forgetLostScanout();
     void tearDownScanoutResource(bool disableScanout);
     void publishScanout(const char *state);
     // 부트 화면(펌웨어 GOP 프레임버퍼)을 우리 프레임버퍼로 복사한다 (WI-2.009, REQ-035). scanout 연결 직전에 부른다.
@@ -276,6 +279,7 @@ private:
     volatile bool mScanoutRequested = false;
     volatile bool mFlushLoopRunning = false;
     uint32_t mScanoutResourceId = 0;  // 0이면 아직 연결 안 됨 (또는 장치 reset으로 잃음)
+    uint32_t mScanoutRecoveryEpoch = 0;  // resource를 만든 때의 mRecoveries (T-07)
     uint32_t mFlushIntervalMs = 0;  // start에서 boot-arg로 정한다 (WI-2.007)
     uint32_t mModeChanges = 0;
     volatile bool mFlushPaused = false;  // 디스플레이가 꺼져 있는 동안 true

@@ -75,6 +75,8 @@ void VirtioGpuDevice::publishScanout(const char *state)
 bool VirtioGpuDevice::setUpScanoutResource()
 {
     const vv::display::Mode mode = mFramebufferMode;
+    // 만드는 도중 복구가 일어나면 이 값이 뒤처져, 다음 주기에 잃은 것으로 보고 다시 만든다.
+    const uint32_t recoveryEpoch = mRecoveries;
     const uint32_t resourceId = allocateResourceId();
     if (createResource2d(resourceId, v::gpu::Format::B8G8R8X8Unorm, mode) != kIOReturnSuccess) {
         return false;
@@ -89,6 +91,7 @@ bool VirtioGpuDevice::setUpScanoutResource()
         return false;
     }
     mScanoutResourceId = resourceId;
+    mScanoutRecoveryEpoch = recoveryEpoch;
     mScanoutBlanked = false;  // 방금 SET_SCANOUT으로 연결했다
     mShadowValid = false;     // 새 resource: 변경 감지 기준을 다시 잡는다 (WI-4.004)
     ++mScanoutSetups;
@@ -96,8 +99,21 @@ bool VirtioGpuDevice::setUpScanoutResource()
     return true;
 }
 
+bool VirtioGpuDevice::forgetLostScanout()
+{
+    if (mScanoutResourceId == 0 || mScanoutRecoveryEpoch == mRecoveries) {
+        return false;
+    }
+    VV_LOG_INFO("gpu: scanout resource %u lost by device reset", mScanoutResourceId);
+    mScanoutResourceId = 0;
+    mScanoutBlanked = false;
+    mShadowValid = false;
+    return true;
+}
+
 void VirtioGpuDevice::tearDownScanoutResource(bool disableScanout)
 {
+    forgetLostScanout();
     if (mScanoutResourceId == 0) {
         return;
     }
@@ -280,6 +296,9 @@ void VirtioGpuDevice::runFlushLoop()
     while (mScanoutRequested && !mStopping) {
         if (mGivenUp || mTransport == nullptr) {
             break;
+        }
+        if (forgetLostScanout()) {
+            sinceRetry = kResourceRetryMs;  // 기다리지 않고 바로 다시 만든다
         }
         if (mScanoutResourceId == 0) {
             // resource가 없으면(처음 실패했거나 장치 reset으로 잃음) 간격을 두고 다시 만든다.

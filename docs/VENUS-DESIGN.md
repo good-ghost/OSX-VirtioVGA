@@ -160,8 +160,41 @@ VirtioGpuUserClient ── Context 1개
 - dma-buf, sync_file 내보내기는 지원하지 않는다고 보고합니다.
 - 매핑이 write-combine이므로 명령 링의 꼬리를 갱신하기 전에 `sfence`를 넣고, HOST_CACHED 메모리를 제공하지 않는 것으로 보고합니다. 해제가 느리므로(T-12) 공유 메모리를 재사용합니다. 백엔드가 매핑한 메모리를 읽을 때는 streaming load를 씁니다(일반 읽기보다 20배 이상 빠름, WI-7.007 실측).
 - **WSI(창에 그리기)는 처음에 넣지 않습니다.** 오프스크린 렌더링 결과를 읽어 확인합니다. 창 표시는 CPU로 복사하는 시험 프로그램만 둡니다.
-- 빌드에 Meson·Ninja 등이 필요합니다. 현재 게스트에는 Meson·Ninja·CMake가 없습니다.
+- 빌드에 Meson·Ninja 등이 필요합니다(§6.1).
 - Mesa 버전을 고정하고 패치를 별도 폴더에 둡니다. 저장소에 Mesa 소스를 넣지 않습니다.
+
+### 6.1 빌드 조사 결과 (WI-8.001, 2026-12-02)
+
+**Mesa 26.2.8**(`mesa-26.2.8.tar.xz`, SHA256 `58878dbad3a4bf7ec29639f5db8e2905631a52169729282a2f2614adf3cecbcf`)로 고정합니다. macOS 15.8.3, Xcode 26.3, x86_64 게스트에서 확인했습니다.
+
+| 도구 | 버전 | 비고 |
+| ---- | ---- | ---- |
+| Python | 3.12.16 | Mesa가 3.10 이상을 요구. 시스템 Python(3.9.6)은 쓸 수 없음 |
+| meson, ninja | 1.12.1, 1.13.2 | PyPI |
+| Mako, PyYAML, packaging, MarkupSafe | 1.4.3, 6.0.4, 26.4, 3.0.4 | PyPI, 해시 고정 |
+| zlib, expat, flex | 시스템 | |
+
+LLVM, glslang, Rust, libdrm, 새 bison은 **필요 없습니다.** `sudo`나 시스템 설치 없이 저장소 밖 폴더 하나에 두면 됩니다.
+
+```text
+meson setup <build> <mesa> -Dvulkan-drivers=virtio -Dgallium-drivers= -Dopengl=false -Dglx=disabled \
+  -Degl=disabled -Dgbm=disabled -Dplatforms= -Dllvm=disabled -Dzstd=disabled -Dshader-cache=disabled \
+  -Dbuildtype=release --wrap-mode=nodownload
+```
+
+- 고치지 않은 소스는 설정을 통과하고 컴파일 오류는 1건(`vn_renderer_vtest.c`의 `SOCK_CLOEXEC`)이었습니다.
+- 아래 1~3만 고친 시험용 복사본은 release와 debug 모두 빌드됐습니다. `libvulkan_virtio.dylib`(release 1.5 MB)를 `dlopen`해 ICD 함수 협상, 인스턴스 버전(1.4.354), `vkCreateInstance` 성공을 확인했습니다. **장치에는 연결하지 않았습니다.** 렌더러가 없어도 인스턴스는 만들어지며 물리 장치가 없는 상태입니다.
+
+| # | 고칠 곳 | 내용 |
+| - | ------- | ---- |
+| 1 | `vn_renderer_vtest.c` | macOS에 없는 `SOCK_CLOEXEC`. 우리 백엔드를 넣으면 macOS 빌드에서 뺄 수 있음 |
+| 2 | `vn_common.h` `vn_gettid` | macOS의 `SYS_gettid`(286)는 스레드 번호가 아님. `pthread_threadid_np` 사용 |
+| 3 | `vulkan/meson.build` 링크 옵션 | `-Wl,-undefined,dynamic_lookup`(약한 진입점, Mesa의 kosmickrisp와 같은 방법)과 `-Wl,-dead_strip`. 뒤의 옵션이 없으면 쓰지 않는 `vtn_*` 3개 때문에 로드 실패. 앞의 옵션은 실제 누락도 링크 때 숨기므로, 빌드 뒤 약하지 않은 미해결 심볼이 0개인지 검사 |
+| 4 | `vn_renderer.h`, 새 `vn_renderer_vvideo.c` | 백엔드 선택과 구현(`submit`·`wait`, shmem, bo, sync). 포인터가 채워지지 않은 `create_from_dma_buf`·`export_*`가 불리지 않게 `has_dma_buf_import`·`has_external_sync`를 끔 |
+| 5 | `vn_physical_device.c` | 캐시되는 메모리 종류가 없으면 첫 coherent 종류에 `HOST_CACHED`를 강제로 붙임. 우리 매핑은 write-combine이므로 빼야 함 |
+| 6 | 링 꼬리 저장 | 26.2.8은 `seq_cst` 저장이라 x86에서 잠금 명령이 되고 write-combine 버퍼를 비울 것으로 봄. `sfence`를 따로 넣을지는 WI-8.002에서 확인 |
+
+패치는 WI-8.002에서 저장소의 별도 폴더에 둡니다(Q-16). Vulkan 로더와 `vulkaninfo`는 아직 없으며 WI-8.003에서 준비합니다.
 
 ## 7. 호스트 설정
 
@@ -213,6 +246,6 @@ VirtioGpuUserClient ── Context 1개
 | V-07 | virgl 협상이 기존 2D 경로를 바꾸는지 | 2D 회귀 시험 |
 | V-08 | 시스템 종료 때 진행 중인 컨텍스트가 종료를 막는지 | 매핑과 컨텍스트를 쥔 채 macOS 재시작 2회가 정상으로 끝남(WI-7.008, 사용자 확인). 종료 반복 시험과 시리얼 로그는 남음 |
 | V-09 | 디스플레이 잠자기와 3D 작업의 동시 동작 | AC-09 반복 |
-| V-10 | Mesa Venus의 macOS 빌드 가능 여부 | 빌드 시험 |
+| V-10 | Mesa Venus의 macOS 빌드 가능 여부 | **해결(WI-8.001).** 26.2.8을 작은 수정 3곳으로 빌드·로드. 장치 연결은 WI-8.002 |
 | V-11 | QEMU 10.0.13은 매핑한 blob의 객체(`blob[번호]`)를 장치 reset이나 게스트 재부팅 때 지우지 않고, 같은 번호를 다시 매핑하면 abort합니다(소스 확인) | resource 번호를 시각으로 정해 부팅 사이에도 겹치지 않게 함(`blobIdSeed`). 매핑한 채 `system_reset` 1회 뒤 정상 동작 확인(WI-7.008) |
 | V-12 | 장치 reset 때 프로그램의 매핑을 없애므로, 그 메모리를 쓰던 프로그램은 오류로 끝날 수 있음 | WI-7.008. VM이 빈 주소 접근으로 멈추는 것을 막기 위한 선택 |

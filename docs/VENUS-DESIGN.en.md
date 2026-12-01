@@ -160,8 +160,41 @@ Access is allowed only with `vvideo_3d=1`. Stage A limits it to **root or the cu
 - dma-buf and sync_file export are reported as unsupported.
 - Because mappings are write-combine, `sfence` is added before updating the tail of the command ring, and HOST_CACHED memory is reported as unavailable. Because unmapping is slow (T-12), shared memory is reused. When the backend reads mapped memory it uses streaming loads (over 20 times faster than ordinary reads, measured in WI-7.007).
 - **WSI (drawing to windows) is not included at first.** Results of offscreen rendering are read back and checked. Window display is only a test program that copies with the CPU.
-- The build needs tools such as Meson and Ninja. The guest currently has no Meson, Ninja or CMake.
+- The build needs tools such as Meson and Ninja (§6.1).
 - The Mesa version is pinned and patches are kept in a separate folder. Mesa source is not put in the repository.
+
+### 6.1 Build study results (WI-8.001, 2026-12-02)
+
+The version is pinned to **Mesa 26.2.8** (`mesa-26.2.8.tar.xz`, SHA256 `58878dbad3a4bf7ec29639f5db8e2905631a52169729282a2f2614adf3cecbcf`). Checked on a macOS 15.8.3, Xcode 26.3, x86_64 guest.
+
+| Tool | Version | Note |
+| ---- | ------- | ---- |
+| Python | 3.12.16 | Mesa requires 3.10 or later. The system Python (3.9.6) cannot be used |
+| meson, ninja | 1.12.1, 1.13.2 | PyPI |
+| Mako, PyYAML, packaging, MarkupSafe | 1.4.3, 6.0.4, 26.4, 3.0.4 | PyPI, pinned by hash |
+| zlib, expat, flex | system | |
+
+LLVM, glslang, Rust, libdrm and a newer bison are **not needed.** Everything fits in one folder outside the repository, without `sudo` or system installation.
+
+```text
+meson setup <build> <mesa> -Dvulkan-drivers=virtio -Dgallium-drivers= -Dopengl=false -Dglx=disabled \
+  -Degl=disabled -Dgbm=disabled -Dplatforms= -Dllvm=disabled -Dzstd=disabled -Dshader-cache=disabled \
+  -Dbuildtype=release --wrap-mode=nodownload
+```
+
+- Unmodified source passed setup and had 1 compile error (`SOCK_CLOEXEC` in `vn_renderer_vtest.c`).
+- A test copy with only 1 to 3 below changed built in both release and debug. `libvulkan_virtio.dylib` (1.5 MB in release) was loaded with `dlopen`, and ICD negotiation, the instance version (1.4.354) and `vkCreateInstance` succeeded. **It was not connected to the device.** An instance is created even without a renderer, with no physical devices.
+
+| # | Where | Content |
+| - | ----- | ------- |
+| 1 | `vn_renderer_vtest.c` | `SOCK_CLOEXEC` does not exist on macOS. With our backend it can be left out of the macOS build |
+| 2 | `vn_common.h` `vn_gettid` | `SYS_gettid` (286) on macOS is not a thread number. Use `pthread_threadid_np` |
+| 3 | Link options in `vulkan/meson.build` | `-Wl,-undefined,dynamic_lookup` (weak entry points, the same way as kosmickrisp in Mesa) and `-Wl,-dead_strip`. Without the latter, loading fails because of 3 unused `vtn_*` symbols. The former also hides real omissions at link time, so after the build check that there are 0 unresolved non-weak symbols |
+| 4 | `vn_renderer.h`, new `vn_renderer_vvideo.c` | Backend selection and implementation (`submit`, `wait`, shmem, bo, sync). `has_dma_buf_import` and `has_external_sync` are off so that the unfilled `create_from_dma_buf` and `export_*` are not called |
+| 5 | `vn_physical_device.c` | When no memory type is cached, `HOST_CACHED` is forced onto the first coherent type. Our mappings are write-combine, so it must be left out |
+| 6 | Ring tail store | 26.2.8 uses a `seq_cst` store, which becomes a locked instruction on x86 and is expected to drain write-combine buffers. Whether a separate `sfence` is needed is checked in WI-8.002 |
+
+Patches go into a separate folder of the repository in WI-8.002 (Q-16). The Vulkan loader and `vulkaninfo` are not there yet and are prepared in WI-8.003.
 
 ## 7. Host settings
 
@@ -213,6 +246,6 @@ Access is allowed only with `vvideo_3d=1`. Stage A limits it to **root or the cu
 | V-07 | Whether negotiating virgl changes the existing 2D path | 2D regression test |
 | V-08 | Whether contexts in use hold up system shutdown | 2 macOS restarts with a mapping and a context held finished normally (WI-7.008, confirmed by the user). Repeated shutdown test and serial log remain |
 | V-09 | Display sleep together with 3D work | Repeat AC-09 |
-| V-10 | Whether Mesa Venus builds on macOS | Build test |
+| V-10 | Whether Mesa Venus builds on macOS | **Resolved (WI-8.001).** 26.2.8 builds and loads with 3 small changes. Connecting to the device is WI-8.002 |
 | V-11 | QEMU 10.0.13 does not remove the object of a mapped blob (`blob[number]`) on a device reset or guest reboot, and aborts when the same number is mapped again (checked in the source) | Resource numbers are derived from the time so they do not overlap even across boots (`blobIdSeed`). Normal operation confirmed after 1 `system_reset` with memory mapped (WI-7.008) |
 | V-12 | Program mappings are removed on a device reset, so a program using that memory may end with an error | WI-7.008. Chosen to keep the VM from stopping on an access to an empty address |

@@ -343,13 +343,13 @@ Metal 가속, Sequoia 배경, 투명 효과는 범위 밖입니다 (REQUIREMENT 
 
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |
-| [ ]    | WI-8.001  | Mesa Venus macOS 빌드 조사 | 2 |
+| [X]    | WI-8.001  | Mesa Venus macOS 빌드 조사 | 2 |
 | [ ]    | WI-8.002  | 렌더러 백엔드와 동기화 | 5 |
 | [ ]    | WI-8.003  | `vulkaninfo`, compute, 오프스크린 렌더링 시험 | 3 |
 | [ ]    | WI-8.004  | 성능·24시간 시험, 문서 | 3 |
 
 - WI-8.001
-  - [ ] Mesa 버전을 고정하고 빌드 가능 여부와 필요한 도구를 기록했습니다 (V-10)
+  - [X] Mesa 버전을 고정하고 빌드 가능 여부와 필요한 도구를 기록했습니다 (V-10) — 2026-12-02 Mesa 26.2.8, 시험용 복사본에서 3곳을 고쳐 release·debug 빌드와 로드, `vkCreateInstance` 확인(장치 연결 없음). VENUS-DESIGN §6.1
 - WI-8.002
   - [ ] macOS 렌더러 백엔드로 Vulkan 인스턴스와 장치를 만듭니다
 - WI-8.003

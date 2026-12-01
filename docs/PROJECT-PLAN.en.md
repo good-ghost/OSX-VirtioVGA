@@ -343,13 +343,13 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
 
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |
-| [ ]    | WI-8.001  | Study the Mesa Venus macOS build | 2 |
+| [X]    | WI-8.001  | Study the Mesa Venus macOS build | 2 |
 | [ ]    | WI-8.002  | Renderer backend and synchronization | 5 |
 | [ ]    | WI-8.003  | `vulkaninfo`, compute and offscreen rendering tests | 3 |
 | [ ]    | WI-8.004  | Performance and 24-hour tests, documents | 3 |
 
 - WI-8.001
-  - [ ] Pinned the Mesa version and recorded whether it builds and which tools are needed (V-10)
+  - [X] Pinned the Mesa version and recorded whether it builds and which tools are needed (V-10) — 2026-12-02 Mesa 26.2.8; a test copy with 3 places changed built and loaded in release and debug, and `vkCreateInstance` succeeded (not connected to the device). VENUS-DESIGN §6.1
 - WI-8.002
   - [ ] Creates a Vulkan instance and device with the macOS renderer backend
 - WI-8.003

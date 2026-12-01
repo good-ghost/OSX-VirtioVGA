@@ -26,9 +26,9 @@ No deadline or overall duration constraint was given. Only man-day estimates for
 | P4    | Cursor, power, optimization | 5 | 7.0  | 49.0  |                                            |
 | P5    | Stabilization and documentation | 10 | 9.5 | 58.5 | **M3**: stable version (passes AC-01~09) |
 | P6    | Extensions (optional, Could) | 2 | 4.5 | 63.0  |                                            |
-| P7    | Venus kernel transport (optional) | 9 | 18.0 | 81.0 | **M4**: kernel transport complete (AC-10 to 12) |
-| P8    | Guest Vulkan (optional) | 4  | 13.0    | 94.0  | **M5**: guest Vulkan (AC-13)               |
-| Total |                      | 64    | 94.0    |       |                                            |
+| P7    | Venus kernel transport (optional) | 10 | 19.0 | 82.0 | **M4**: kernel transport complete (AC-10 to 12) |
+| P8    | Guest Vulkan (optional) | 4  | 13.0    | 95.0  | **M5**: guest Vulkan (AC-13)               |
+| Total |                      | 65    | 95.0    |       |                                            |
 
 ## 3. Working rules
 
@@ -299,6 +299,7 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
 | [X]    | WI-7.004b | Recreate the scanout resource after a device reset (T-07) | 0.5 |
 | [X]    | WI-7.005  | Contexts, submission, fence timelines | 3 |
 | [X]    | WI-7.006  | Blob creation, mapping, release and lifetime management | 3 |
+| [ ]    | WI-7.006b | Blob access speed and unmap delay (T-11, T-12) | 1 |
 | [ ]    | WI-7.007  | User client, access limits, input validation | 2.5 |
 | [ ]    | WI-7.008  | Test tools; kill, random input and reset tests | 3 |
 
@@ -326,6 +327,11 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
 - WI-7.006
   - [X] After 1000 blob creations, mappings and releases, window usage returns to the starting value — 10 unit tests added (148 in total), kext 0.9.7. 2026-12-01 overlay: blob-test with 1, 10 and 1000 loops passed (2 blobs and 3 mappings per loop, 5 min 55 s for 1000), `blobs=0 mapped=0 stuck=0 window=0`, 0 timeouts, errors and recoveries. 1000 loops after restarting macOS with QEMU kept running also passed, with no QEMU abort (V-11)
   - [X] Writes and reads of mapped memory match (V-03) — 0 mismatches; the same content after mapping again at another place in the window. Speed is 29 ms per MiB written and 42 ms read, which looks like uncached access (T-11)
+- WI-7.006b
+  - [X] Measured the speed of each mapping method and determined whether the cause of T-11 is the guest or the host (`vvctl cache-test <step>`, kext 0.9.9) — **it is the guest (XNU).** x86 XNU always sets cache-disable in the page table for physical addresses that are not managed (`pmap_get_cache_attributes`, xnu-11417.140.69). Per 4-byte write: guest RAM 0.2 ns; cached, default, cache-inhibited and physical-address descriptor 97 to 100 ns; write-combine 0.35 ns. Reads are all about 14 ns (assumed to hit content left in the host cache; the DRAM read in blob-test is 161 ns), and the VRAM BAR 157 to 169 ns. The steps that read the page table directly were not run; this was judged from the source. In 0.9.8, doing all measurements at once rebooted the VM (2026-12-01; the panic record stayed only in the overlay, so the cause is undetermined), so each step now does one thing only
+  - [ ] Fixed the blob access speed, or recorded why it cannot be fixed and the effect — cached is now mapped as write-combine (0.9.10). Writes become fast; reads are not cached. Not confirmed on the real device yet
+  - [X] Decided how to reduce the effect of the unmap delay (T-12) — the kext does not unmap by itself; the Mesa backend reuses shared memory and unmaps only when a blob is released (implemented in WI-8.002)
+  - [X] Removed the test code (`VirtioGpuDeviceCacheTest.cpp`) (0.9.10). The cause of the 0.9.8 reboot was not found; it did not recur in steps 1 to 8 of 0.9.9
 - WI-7.007
   - [ ] Only root and the console user can open it
   - [ ] Boundary value tests of all calls return errors with no panic
@@ -455,5 +461,5 @@ The requirements were not changed. After measuring in the relevant WI, a require
 | T-08 | With 0.9.4 (3D on) booted with a 1280×800 window, macOS did not show 1x modes of 1440×900 and above, so there were 10 modes instead of 18, and restoring the original mode (1600×900 1x) failed with `error 1000`. 0.9.1 booted at 640×480 has the 1x modes. On 2026-12-01 with 0.9.6, booting at 1280×800 with 3D off gave the same 10 modes and the same restore failure, so it is **confirmed to be unrelated to 3D**. The cause was not investigated | — |
 | T-09 | In the boot that simulated a device reset with 3D on, host QEMU (GTK) printed many `Gdk-WARNING: eglMakeCurrent failed` lines (the beginning was not kept, so the start time and count are unknown). On 2026-12-01 with 0.9.6 there were 77734 lines with 3D on and 46069 with it off, so they occur **regardless of 3D**. The first error came after boot and login (user report), assumed to match the simulated reset (30 seconds after start); a 0.9.7 boot without a reset (2026-12-01, including a macOS restart) had 0 lines, so they occur **only with a simulated device reset**. The screen was also normal in the 0.9.6 reset test. In the 2026-11-30 test the screen and cursor came back normally (user visual check) | WI-7.008 |
 | T-10 | The user reports (2026-12-01) that in boots with a simulated reset (3D on and off), resizing the window makes it return to its original size. Not checked whether automatic resolution switching (WI-6.001) stops working after a reset, or whether a boot without a reset behaves the same | WI-7.008 |
-| T-11 | Access to a mapped blob is slow: about 112 ns per 4-byte write and 161 ns per read (measured on 0.9.7). The device reported cached (1) and the driver mapped it with `kIOMapCopybackCache`, so it must be determined whether the actual attribute of the guest mapping is uncached or the problem is on the host. If not solved, Vulkan performance drops greatly | WI-7.006b |
-| T-12 | One host unmap (`UNMAP_BLOB`) takes about 77 ms, during which QEMU does not process display commands either (measured on 0.9.7, V-06). Frequent unmapping can make the screen stutter. Reusing mappings instead of unmapping right away should be considered | WI-7.006b |
+| T-11 | Access to a mapped blob is slow: about 112 ns per 4-byte write and 161 ns per read (measured on 0.9.7). The device reported cached (1) and the driver mapped it with `kIOMapCopybackCache`, and the cause is that XNU does not cache device memory (WI-7.006b). Writes are fixed with write-combine (0.9.10, not confirmed on the real device yet). Reads stay slow, so readback from the host and programs that use HOST_CACHED memory are slow | WI-7.006b, WI-8.002 |
+| T-12 | One host unmap (`UNMAP_BLOB`) takes about 77 ms, during which QEMU does not process display commands either (measured on 0.9.7, V-06). Frequent unmapping can make the screen stutter. In the QEMU 10.0.13 source, completion of the unmap waits for an RCU callback, and with fewer than 30 callbacks it sleeps 10 ms up to 5 times, so 50 ms or more is the baseline (consistent with the measurement). Host code is not modified (§4.2), so only reducing the number of unmaps is possible | WI-7.006b |

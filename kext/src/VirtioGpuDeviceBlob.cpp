@@ -32,14 +32,31 @@ constexpr uint32_t kMaxBlobTestCount = 10000;
 constexpr uint64_t kBlobTestBytes = 1024 * 1024;
 constexpr uint32_t kBlobTestMultiplier = 2654435761u;  // 위치마다 다른 값을 만드는 홀수
 
-bool cacheOptions(uint32_t mapInfo, IOOptionBits *options)
+// 장치가 알려 준 캐시 속성으로 매핑 방법과 실제 속성을 정한다.
+// x86 XNU는 관리 대상이 아닌 물리 주소(장치 메모리)의 페이지 표 항목에 항상 캐시 금지를 켠다
+// (pmap_get_cache_attributes, xnu-11417.140.69). 그래서 cached를 요청해도 UC-가 되어 쓰기가 4바이트당 100 ns쯤
+// 걸린다(T-11 실측). write-combine은 그 위에 PAT를 더해 적용되므로 쓰기가 빠르다(0.35 ns). cached 대신 이것을 쓴다.
+// 대가: 읽기는 캐시되지 않고, 쓰기 순서가 보장되지 않아 쓰는 쪽이 sfence로 순서를 맞춰야 한다.
+bool cacheOptions(uint32_t mapInfo, IOOptionBits *options, uint32_t *actual)
 {
     switch (mapInfo & v::gpu::kMapCacheMask) {
-    case v::gpu::kMapCacheCached: *options = kIOMapCopybackCache; return true;
-    case v::gpu::kMapCacheUncached: *options = kIOMapInhibitCache; return true;
-    case v::gpu::kMapCacheWriteCombine: *options = kIOMapWriteCombineCache; return true;
+    case v::gpu::kMapCacheCached:
+    case v::gpu::kMapCacheWriteCombine:
+        *options = kIOMapWriteCombineCache;
+        *actual = v::gpu::kMapCacheWriteCombine;
+        return true;
+    case v::gpu::kMapCacheUncached:
+        *options = kIOMapInhibitCache;
+        *actual = v::gpu::kMapCacheUncached;
+        return true;
     default: return false;
     }
+}
+
+// write-combine 버퍼에 남은 쓰기를 내보낸다.
+void flushWrites()
+{
+    __asm__ volatile("mfence" ::: "memory");
 }
 
 template <typename Request>
@@ -225,13 +242,16 @@ IOReturn VirtioGpuDevice::mapBlob(uint32_t context, uint32_t handle, task_t task
     // 장치가 명령을 거절했으면 창에 놓인 것이 없다. 응답을 받지 못했으면 놓였는지 알 수 없지만, 그때는 시간 초과로
     // 장치가 reset된다.
     uint32_t cache = 0;
+    uint32_t actualCache = 0;
     ret = hostMapBlob(context, blob.resourceId, range.offset, &cache);
     const bool hostMapped = ret == kIOReturnSuccess;
     IOMemoryMap *map = nullptr;
     if (hostMapped) {
         IOOptionBits options = 0;
         IODeviceMemory *memory =
-            cacheOptions(cache, &options) ? mTransport->copySharedMemory(mHostWindow, range.offset, blob.size) : nullptr;
+            cacheOptions(cache, &options, &actualCache)
+                ? mTransport->copySharedMemory(mHostWindow, range.offset, blob.size)
+                : nullptr;
         if (memory != nullptr) {
             map = memory->createMappingInTask(task, 0, kIOMapAnywhere | options);
             memory->release();
@@ -253,7 +273,7 @@ IOReturn VirtioGpuDevice::mapBlob(uint32_t context, uint32_t handle, task_t task
     if (ret == kIOReturnSuccess && live) {
         *addressOut = map->getAddress();
         *sizeOut = blob.size;
-        *cacheOut = cache & v::gpu::kMapCacheMask;
+        *cacheOut = actualCache;
         return kIOReturnSuccess;
     }
     // 되돌린다: task 매핑 → 호스트 매핑 → 창 범위.
@@ -493,6 +513,7 @@ IOReturn VirtioGpuDevice::runBlobTest(uint32_t count)
             for (uint32_t i = 0; i < words; ++i) {
                 memory[i] = (i + loop) * kBlobTestMultiplier;
             }
+            flushWrites();
             writeUs += now() - started;
             started = now();
             for (uint32_t i = 0; i < words; ++i) {

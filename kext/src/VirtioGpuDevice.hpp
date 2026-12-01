@@ -160,7 +160,8 @@ private:
     // HOST3D blob을 만들어 컨텍스트에 붙인다. size는 page의 배수.
     IOReturn createBlob(uint32_t context, uint32_t flags, uint64_t size, uint64_t blobId, uint32_t *handleOut,
                         uint32_t *resourceIdOut);
-    // 호스트 메모리를 창에 놓고 task에 매핑한다. cacheOut은 kMapCache* 값.
+    // 호스트 메모리를 창에 놓고 task에 매핑한다. cacheOut은 실제 매핑의 속성(kMapCache*)이며 장치가
+    // 알려 준 것과 다를 수 있다(cached는 write-combine이 된다).
     IOReturn mapBlob(uint32_t context, uint32_t handle, task_t task, mach_vm_address_t *addressOut, uint64_t *sizeOut,
                      uint32_t *cacheOut);
     // task의 매핑을 먼저 없애고 호스트 매핑을 해제한다.

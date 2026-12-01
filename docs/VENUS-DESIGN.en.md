@@ -93,7 +93,8 @@ On a device reset, all contexts are marked `lost`, waiting calls are woken and u
 - 64-bit offset + length overflow and the BAR range are checked. 3D is turned off if the BAR length is 0, the range is exceeded, it is not page aligned, or it shares a BAR with a register region.
 - Addresses in the window are handed out by a kernel-independent range allocator (`vv/RangeAllocator.hpp`), starting with 4 KiB units.
 - The whole window is not mapped in the kernel. Only the needed parts are mapped into user tasks.
-- The caching attribute follows the device's `map_info`: 1=cached, 2=uncached, 3=write-combine. Unknown values are rejected.
+- The caching attribute comes from the device's `map_info`. 2=uncached and 3=write-combine are followed as is, and **1=cached is mapped as write-combine.** x86 XNU cannot map device memory as cached, so a request for cached becomes cache-disabled (WI-7.006b). Programs are told the actual attribute. Unknown values are rejected.
+- Write-combine does not guarantee write order. Where order matters, such as the command ring, the writer (the Mesa backend) must add `sfence`. Coherence with content cached by the host is checked in M5 (V-03).
 
 ### 4.5 Objects and lifetime
 
@@ -154,6 +155,7 @@ Access is allowed only with `vvideo_3d=1`. Stage A limits it to **root or the cu
 - Add a macOS renderer backend (a `vn_renderer` implementation) to Mesa. What `vn_renderer_virtgpu.c` does on Linux is done with the calls in §5.
 - Timeline synchronization uses in-process objects and `Wait` instead of Linux syncobjs.
 - dma-buf and sync_file export are reported as unsupported.
+- Because mappings are write-combine, `sfence` is added before updating the tail of the command ring, and HOST_CACHED memory is reported as unavailable. Because unmapping is slow (T-12), shared memory is reused.
 - **WSI (drawing to windows) is not included at first.** Results of offscreen rendering are read back and checked. Window display is only a test program that copies with the CPU.
 - The build needs tools such as Meson and Ninja. The guest currently has no Meson, Ninja or CMake.
 - The Mesa version is pinned and patches are kept in a separate folder. Mesa source is not put in the repository.
@@ -201,7 +203,7 @@ Access is allowed only with `vvideo_3d=1`. Stage A limits it to **root or the cu
 | -- | ------- | ------------ |
 | V-01 | Whether OVMF and macOS assign the 64-bit hostmem BAR | **Resolved (WI-7.001, 256 MiB).** Larger windows unverified |
 | V-02 | Whether the moved MSI-X BAR still coexists with Apple's transport driver and delivers interrupts | **Resolved (WI-7.001).** Coexistence and interrupts normal |
-| V-03 | Whether macOS caching attributes under KVM match the host mapping | Write/read match test; measure shared ring latency |
+| V-03 | Whether macOS caching attributes under KVM match the host mapping | Write/read match within the guest confirmed (WI-7.006). Cached mapping is not possible on XNU, so write-combine is used (WI-7.006b). Coherence with content written by the host is checked with the shared ring (WI-8.002) |
 | V-04 | What happens to leftover accesses after unmapping, and to mappings in a forked child | Dedicated test |
 | V-05 | Performance effect of the 10 ms fence check | Measure. If large, consider QEMU 11 or later (user decision) |
 | V-06 | Whether the screen stutters because unmap pauses command processing | Screen-kept test. Reduce with a mapping cache |

@@ -344,14 +344,14 @@ Metal 가속, Sequoia 배경, 투명 효과는 범위 밖입니다 (REQUIREMENT 
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |
 | [X]    | WI-8.001  | Mesa Venus macOS 빌드 조사 | 2 |
-| [ ]    | WI-8.002  | 렌더러 백엔드와 동기화 | 5 |
+| [X]    | WI-8.002  | 렌더러 백엔드와 동기화 | 5 |
 | [ ]    | WI-8.003  | `vulkaninfo`, compute, 오프스크린 렌더링 시험 | 3 |
 | [ ]    | WI-8.004  | 성능·24시간 시험, 문서 | 3 |
 
 - WI-8.001
   - [X] Mesa 버전을 고정하고 빌드 가능 여부와 필요한 도구를 기록했습니다 (V-10) — 2026-12-02 Mesa 26.2.8, 시험용 복사본에서 3곳을 고쳐 release·debug 빌드와 로드, `vkCreateInstance` 확인(장치 연결 없음). VENUS-DESIGN §6.1
 - WI-8.002
-  - [ ] macOS 렌더러 백엔드로 Vulkan 인스턴스와 장치를 만듭니다
+  - [X] macOS 렌더러 백엔드로 Vulkan 인스턴스와 장치를 만듭니다 — 2026-12-02 백엔드와 Mesa 패치 작성, 커널을 흉내 낸 단위 시험 5641개 확인 통과(ASan·UBSan, TSan 각 4회). 0.9.14 overlay `vn_smoke`: 물리 장치 2개(`Virtio-GPU Venus (AMD Radeon Graphics (RADV GFX1151))`, 호스트 llvmpipe), 장치마다 GPU가 채운 1 MiB 버퍼를 CPU로 읽어 확인(16회), fence 50회, timeline semaphore(GPU·CPU 신호, 시간 초과)를 25번 반복해 실패 0. HOST_CACHED·외부 메모리 미보고 확인. 실행 중 `kill -9` 5회 뒤 자원 0, timeouts·recoveries 0, 새 패닉 0. 인스턴스를 없애는 데 약 300 ms(공유 메모리 해제, T-12)
 - WI-8.003
   - [ ] AC-13을 통과했습니다
   - [ ] 긴 GPU 작업 중 장치 reset이 없습니다 (WI-7.005에서 옮김)

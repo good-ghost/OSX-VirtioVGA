@@ -11,6 +11,7 @@
 //   survive         reset을 기다리며 계속 작업하고, 끊기면 다시 연결되는지 본다. 다른 터미널에서 vvctl reset 실행
 //   garbage         해석할 수 없는 명령을 보낸다. 호스트가 그 컨텍스트만 버리고 다른 컨텍스트는 동작하는지 본다
 //   timeout         아직 끝나지 않은 fence를 기다리며 시간 초과와 kill -9를 확인 (T-13)
+//   dead            작업 프로세스를 끝내고 fence와 CPU ring(0)이 어떻게 되는지 잰다 (WI-8.002)
 //   hold            매핑하고 제출한 채 멈춘다. 다른 터미널에서 kill -9로 끝내 회수되는지 본다
 // 종료 코드: 0 = 통과, 1 = 실패, 2 = 사용법 오류, 3 = 서비스가 없거나 열 수 없음
 #include <IOKit/IOKitLib.h>
@@ -764,6 +765,41 @@ static int runTimeout(io_connect_t c)
     return 0;
 }
 
+static int runDead(io_connect_t c)
+{
+    // 큐가 묶이지 않은 ring에 제출하면 호스트의 작업 프로세스가 끝난다(runTimeout 참고).
+    // 백엔드는 그 뒤 CPU ring이 대답하지 않는 것으로 죽음을 알아낸다. 그 가정을 확인한다.
+    enum { kAnswerMs = 3000 };
+    uint64_t sequence = 0;
+    IOReturn ret = openContext(c);
+    check(ret == kIOReturnSuccess, "context", ret);
+    ret = submit(c, 0, NULL, 0, &sequence);
+    check(ret == kIOReturnSuccess, "cpu submit", ret);
+    double started = seconds();
+    ret = waitFence(c, 0, sequence, 1000);
+    printf("cpu ring while alive: ret=0x%x after %.0f ms\n", ret, (seconds() - started) * 1000);
+    check(ret == kIOReturnSuccess, "cpu ring answers", ret);
+    ret = submit(c, 1, NULL, 0, &sequence);
+    check(ret == kIOReturnSuccess, "submit", ret);
+    started = seconds();
+    do {
+        ret = waitFence(c, 1, sequence, 100);
+    } while (ret == kIOReturnTimeout && seconds() - started < 10);
+    printf("ring 1 fence: ret=0x%x after %.0f ms\n", ret, (seconds() - started) * 1000);
+    ret = submit(c, 0, NULL, 0, &sequence);
+    printf("cpu submit after death: ret=0x%x\n", ret);
+    if (ret == kIOReturnSuccess) {
+        started = seconds();
+        do {
+            ret = waitFence(c, 0, sequence, 100);
+        } while (ret == kIOReturnTimeout && (seconds() - started) * 1000 < kAnswerMs);
+        printf("cpu ring after death: ret=0x%x after %.0f ms\n", ret, (seconds() - started) * 1000);
+        check(ret == kIOReturnTimeout, "dead worker does not answer", ret);
+    }
+    runBasic(2);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *command = argc > 1 ? argv[1] : "";
@@ -795,12 +831,14 @@ int main(int argc, char **argv)
             runFuzz(c, argc > 2 ? count : 10000, argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 10) : (uint32_t)time(NULL));
         } else if (strcmp(command, "timeout") == 0) {
             runTimeout(c);
+        } else if (strcmp(command, "dead") == 0) {
+            runDead(c);
         } else if (strcmp(command, "garbage") == 0) {
             runGarbage(c);
         } else if (strcmp(command, "hold") == 0) {
             runHold(c);
         } else {
-            fprintf(stderr, "usage: vvrender info|basic [count]|bounds|speed|limits|fork|fuzz [count] [seed]|kill [count]|survive|garbage|timeout|hold\n");
+            fprintf(stderr, "usage: vvrender info|basic [count]|bounds|speed|limits|fork|fuzz [count] [seed]|kill [count]|survive|garbage|timeout|dead|hold\n");
             IOServiceClose(c);
             return 2;
         }

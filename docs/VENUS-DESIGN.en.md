@@ -194,7 +194,18 @@ meson setup <build> <mesa> -Dvulkan-drivers=virtio -Dgallium-drivers= -Dopengl=f
 | 5 | `vn_physical_device.c` | When no memory type is cached, `HOST_CACHED` is forced onto the first coherent type. Our mappings are write-combine, so it must be left out |
 | 6 | Ring tail store | 26.2.8 uses a `seq_cst` store, which becomes a locked instruction on x86 and is expected to drain write-combine buffers. Whether a separate `sfence` is needed is checked in WI-8.002 |
 
-Patches go into a separate folder of the repository in WI-8.002 (Q-16). The Vulkan loader and `vulkaninfo` are not there yet and are prepared in WI-8.003.
+The patches are in `mesa/` of the repository (Q-16). The Vulkan loader and `vulkaninfo` are not there yet and are prepared in WI-8.003.
+
+### 6.2 Backend structure (WI-8.002)
+
+Only `mesa/` is in the repository: `src/vn_renderer_vvideo.c` (backend, MIT), `patches/` (changes to Mesa 26.2.8), `build.sh`, `test.sh`, `tests/`.
+
+- **Synchronization:** each sync has a CPU value and a list of unfinished points (value, ring, sequence). Because the kernel's sequence per ring only grows, one completed number per ring settles all finished points. Wait-before-submit uses a condition variable. The kernel can wait on only one sequence at a time, so "any" waits alternate in 10 ms slices (the same as the host's fence check period).
+- **Liveness check:** when a fence finishes more than 300 ms after submission, an empty submission on the CPU ring (0) checks that the host answers. No answer means `VK_ERROR_DEVICE_LOST` (§4.6). It was confirmed on 0.9.14 that a dead process does not answer on the CPU ring (`vvrender dead`: after the ring 1 fence came back as successful after 599 ms, the CPU ring did not answer for 3 seconds; host log `invalid ring_idx 1`).
+- **Write-combine ordering:** the ring tail uses a plain store between two `mfence` instead of a locked instruction (which takes a bus lock). An `lfence` follows reads of values that signal completion (ring head, feedback, queries). x86 does not order write-combine reads.
+- **Features not reported:** HOST_CACHED, external memory (fd, dma-buf), `VK_EXT_map_memory_placed`, `VK_EXT_physical_device_drm`, external synchronization
+- **Memory reuse:** shared memory is kept for 60 seconds instead of 3. Freeing a mapped VkDeviceMemory still takes about 80 ms (T-12).
+- **Limits:** a context can map half of the window in total. It cannot be used in the child after `fork`.
 
 ## 7. Host settings
 
@@ -239,9 +250,9 @@ Patches go into a separate folder of the repository in WI-8.002 (Q-16). The Vulk
 | -- | ------- | ------------ |
 | V-01 | Whether OVMF and macOS assign the 64-bit hostmem BAR | **Resolved (WI-7.001, 256 MiB).** Larger windows unverified |
 | V-02 | Whether the moved MSI-X BAR still coexists with Apple's transport driver and delivers interrupts | **Resolved (WI-7.001).** Coexistence and interrupts normal |
-| V-03 | Whether macOS caching attributes under KVM match the host mapping | Write/read match within the guest confirmed (WI-7.006). Cached mapping is not possible on XNU, so write-combine is used (WI-7.006b). Coherence with content written by the host is checked with the shared ring (WI-8.002) |
+| V-03 | Whether macOS cache attributes on KVM match the host mapping | **Resolved (WI-8.002).** Writes and reads inside the guest match (WI-7.006), write-combine is used (WI-7.006b). Reading with the CPU a 1 MiB buffer filled by the GPU matched in all 16 × 25 runs |
 | V-04 | What happens to leftover accesses after unmapping, and to mappings in a forked child | **Resolved (WI-7.007).** A child does not inherit the mapping. Access after removal has no mapping and gets SIGSEGV |
-| V-05 | Performance effect of the 10 ms fence check | Measure. If large, consider QEMU 11 or later (user decision) |
+| V-05 | Effect of the 10 ms fence check period on performance | Fence round trip of an empty submission averaged 2.3 to 8.5 ms, at most 11.8 ms (WI-8.002, RADV and host llvmpipe). Performance with real workloads is measured in WI-8.004. If it is large, consider QEMU 11 or later (user decision) |
 | V-06 | Whether the screen stutters because unmap pauses command processing | Screen-kept test. Reduce with a mapping cache |
 | V-07 | Whether negotiating virgl changes the existing 2D path | 2D regression test |
 | V-08 | Whether contexts in use hold up system shutdown | 2 macOS restarts with a mapping and a context held finished normally (WI-7.008, confirmed by the user). Repeated shutdown test and serial log remain |

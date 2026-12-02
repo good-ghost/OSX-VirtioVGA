@@ -344,14 +344,14 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `f
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |
 | [X]    | WI-8.001  | Study the Mesa Venus macOS build | 2 |
-| [ ]    | WI-8.002  | Renderer backend and synchronization | 5 |
+| [X]    | WI-8.002  | Renderer backend and synchronization | 5 |
 | [ ]    | WI-8.003  | `vulkaninfo`, compute and offscreen rendering tests | 3 |
 | [ ]    | WI-8.004  | Performance and 24-hour tests, documents | 3 |
 
 - WI-8.001
   - [X] Pinned the Mesa version and recorded whether it builds and which tools are needed (V-10) — 2026-12-02 Mesa 26.2.8; a test copy with 3 places changed built and loaded in release and debug, and `vkCreateInstance` succeeded (not connected to the device). VENUS-DESIGN §6.1
 - WI-8.002
-  - [ ] Creates a Vulkan instance and device with the macOS renderer backend
+  - [X] Creates a Vulkan instance and device with the macOS renderer backend — 2026-12-02: backend and Mesa patch written; unit tests with a simulated kernel passed 5641 checks (ASan and UBSan, and TSan, 4 times each). `vn_smoke` on a 0.9.14 overlay: 2 physical devices (`Virtio-GPU Venus (AMD Radeon Graphics (RADV GFX1151))` and host llvmpipe); for each device a 1 MiB buffer filled by the GPU was read back by the CPU (16 times), 50 fences and timeline semaphores (GPU and CPU signal, timeout), repeated 25 times with 0 failures. HOST_CACHED and external memory confirmed not reported. After 5 `kill -9` while running, resources were 0, timeouts and recoveries 0, no new panics. Destroying an instance takes about 300 ms (freeing shared memory, T-12)
 - WI-8.003
   - [ ] Passed AC-13
   - [ ] There is no device reset during long GPU work (moved from WI-7.005)

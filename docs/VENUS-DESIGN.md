@@ -194,7 +194,18 @@ meson setup <build> <mesa> -Dvulkan-drivers=virtio -Dgallium-drivers= -Dopengl=f
 | 5 | `vn_physical_device.c` | 캐시되는 메모리 종류가 없으면 첫 coherent 종류에 `HOST_CACHED`를 강제로 붙임. 우리 매핑은 write-combine이므로 빼야 함 |
 | 6 | 링 꼬리 저장 | 26.2.8은 `seq_cst` 저장이라 x86에서 잠금 명령이 되고 write-combine 버퍼를 비울 것으로 봄. `sfence`를 따로 넣을지는 WI-8.002에서 확인 |
 
-패치는 WI-8.002에서 저장소의 별도 폴더에 둡니다(Q-16). Vulkan 로더와 `vulkaninfo`는 아직 없으며 WI-8.003에서 준비합니다.
+패치는 저장소의 `mesa/`에 있습니다(Q-16). Vulkan 로더와 `vulkaninfo`는 아직 없으며 WI-8.003에서 준비합니다.
+
+### 6.2 백엔드 구성 (WI-8.002)
+
+저장소에는 `mesa/`만 둡니다: `src/vn_renderer_vvideo.c`(백엔드, MIT), `patches/`(Mesa 26.2.8 수정), `build.sh`, `test.sh`, `tests/`.
+
+- **동기화:** sync마다 CPU 값과 아직 끝나지 않은 지점(값, ring, 순번) 목록을 둡니다. 커널의 ring별 순번이 늘기만 하므로 ring의 완료 순번 하나로 끝난 지점을 모두 정리합니다. 제출 전 대기는 조건 변수로 처리합니다. 커널은 한 번에 순번 하나만 기다릴 수 있으므로 "하나라도" 대기는 10 ms씩 번갈아 기다립니다(호스트의 fence 확인 주기와 같음).
+- **생존 확인:** fence가 제출 뒤 300 ms를 넘겨 끝나면 CPU ring(0)에 빈 제출을 보내 대답을 확인합니다. 대답이 없으면 `VK_ERROR_DEVICE_LOST`입니다(§4.6). 죽은 프로세스가 CPU ring에 대답하지 않는 것을 0.9.14에서 확인했습니다(`vvrender dead`: ring 1 fence가 599 ms 뒤 성공으로 돌아온 뒤 CPU ring은 3초 동안 대답 없음, 호스트 로그 `invalid ring_idx 1`).
+- **write-combine 순서:** 링 꼬리는 잠금 명령(버스 잠금이 걸림) 대신 `mfence`로 앞뒤를 감싼 보통 저장을 씁니다. 완료를 알리는 값(링 머리, feedback, query)을 읽은 뒤에는 `lfence`를 넣습니다. x86은 write-combine 읽기의 순서를 보장하지 않습니다.
+- **보고하지 않는 기능:** HOST_CACHED, 외부 메모리(fd·dma-buf), `VK_EXT_map_memory_placed`, `VK_EXT_physical_device_drm`, 외부 동기화
+- **메모리 재사용:** 공유 메모리 보관 시간을 3초에서 60초로 늘렸습니다. 매핑한 VkDeviceMemory를 놓을 때는 여전히 약 80 ms가 걸립니다(T-12).
+- **한계:** 매핑할 수 있는 합계는 컨텍스트당 창의 절반입니다. `fork` 뒤 자식에서는 쓸 수 없습니다.
 
 ## 7. 호스트 설정
 
@@ -239,9 +250,9 @@ meson setup <build> <mesa> -Dvulkan-drivers=virtio -Dgallium-drivers= -Dopengl=f
 | -- | ---- | --------- |
 | V-01 | OVMF·macOS가 hostmem 64비트 BAR를 배정하는지 | **해결(WI-7.001, 256 MiB).** 더 큰 창은 미확인 |
 | V-02 | MSI-X BAR가 옮겨져도 Apple 전송 드라이버와 공존하고 인터럽트가 오는지 | **해결(WI-7.001).** 공존·인터럽트 정상 |
-| V-03 | KVM에서 macOS의 캐시 속성이 호스트 매핑과 맞는지 | 게스트 안의 쓰기·읽기 일치는 확인(WI-7.006). cached 매핑은 XNU에서 불가능해 write-combine 사용(WI-7.006b). 호스트가 쓴 내용과의 일관성은 공유 링으로 확인(WI-8.002) |
+| V-03 | KVM에서 macOS의 캐시 속성이 호스트 매핑과 맞는지 | **해결(WI-8.002).** 게스트 안의 쓰기·읽기 일치(WI-7.006), write-combine 사용(WI-7.006b). GPU가 채운 1 MiB 버퍼를 CPU가 읽는 시험 16회 × 25번 모두 일치 |
 | V-04 | 매핑을 해제한 뒤 남은 접근이나 fork한 자식의 매핑이 어떻게 되는지 | **해결(WI-7.007).** 자식은 매핑을 물려받지 않음. 해제 뒤 접근은 매핑이 없어 SIGSEGV |
-| V-05 | fence 10 ms 확인 주기가 성능에 주는 영향 | 측정. 크면 QEMU 11 이상 검토(사용자 결정) |
+| V-05 | fence 10 ms 확인 주기가 성능에 주는 영향 | 빈 제출의 fence 왕복 평균 2.3~8.5 ms, 최대 11.8 ms(WI-8.002, RADV와 호스트 llvmpipe). 실제 작업량의 성능은 WI-8.004에서 측정. 크면 QEMU 11 이상 검토(사용자 결정) |
 | V-06 | unmap 중 명령 처리가 멈춰 화면이 끊기는지 | 화면 유지 시험. 매핑 캐시로 줄임 |
 | V-07 | virgl 협상이 기존 2D 경로를 바꾸는지 | 2D 회귀 시험 |
 | V-08 | 시스템 종료 때 진행 중인 컨텍스트가 종료를 막는지 | 매핑과 컨텍스트를 쥔 채 macOS 재시작 2회가 정상으로 끝남(WI-7.008, 사용자 확인). 종료 반복 시험과 시리얼 로그는 남음 |

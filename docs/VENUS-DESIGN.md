@@ -194,7 +194,7 @@ meson setup <build> <mesa> -Dvulkan-drivers=virtio -Dgallium-drivers= -Dopengl=f
 | 5 | `vn_physical_device.c` | 캐시되는 메모리 종류가 없으면 첫 coherent 종류에 `HOST_CACHED`를 강제로 붙임. 우리 매핑은 write-combine이므로 빼야 함 |
 | 6 | 링 꼬리 저장 | 26.2.8은 `seq_cst` 저장이라 x86에서 잠금 명령이 되고 write-combine 버퍼를 비울 것으로 봄. `sfence`를 따로 넣을지는 WI-8.002에서 확인 |
 
-패치는 저장소의 `mesa/`에 있습니다(Q-16). Vulkan 로더와 `vulkaninfo`는 아직 없으며 WI-8.003에서 준비합니다.
+패치는 저장소의 `mesa/`에 있습니다(Q-16). 시험용 Vulkan 로더, `vulkaninfo`, glslang은 Khronos `vulkan-sdk-1.4.363.0` 소스를 `mesa/build-tools.sh`로 빌드합니다(cmake 4.5.1, PyPI). 소스 압축 파일은 공식 해시가 없어 내려받은 파일의 SHA256을 스크립트에 고정했습니다.
 
 ### 6.2 백엔드 구성 (WI-8.002)
 

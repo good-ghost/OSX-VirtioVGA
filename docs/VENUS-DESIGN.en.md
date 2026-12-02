@@ -194,7 +194,7 @@ meson setup <build> <mesa> -Dvulkan-drivers=virtio -Dgallium-drivers= -Dopengl=f
 | 5 | `vn_physical_device.c` | When no memory type is cached, `HOST_CACHED` is forced onto the first coherent type. Our mappings are write-combine, so it must be left out |
 | 6 | Ring tail store | 26.2.8 uses a `seq_cst` store, which becomes a locked instruction on x86 and is expected to drain write-combine buffers. Whether a separate `sfence` is needed is checked in WI-8.002 |
 
-The patches are in `mesa/` of the repository (Q-16). The Vulkan loader and `vulkaninfo` are not there yet and are prepared in WI-8.003.
+The patches are in `mesa/` of the repository (Q-16). The Vulkan loader, `vulkaninfo` and glslang used for testing are built from the Khronos `vulkan-sdk-1.4.363.0` sources with `mesa/build-tools.sh` (cmake 4.5.1 from PyPI). The source archives have no official hashes, so the SHA256 of the downloaded files is pinned in the script.
 
 ### 6.2 Backend structure (WI-8.002)
 

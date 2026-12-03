@@ -4,7 +4,7 @@
 
 | 항목 | 내용 |
 | ---- | ---- |
-| 상태 | 시험 단계(선택 기능). `feature/venus-metal` 브랜치, kext 0.9.14 이상 |
+| 상태 | 시험 단계(선택 기능). kext 0.9.3 이상. 개발 브랜치(`feature/venus-metal`)에서 0.9.4~0.9.14로 시험한 뒤 0.9.3으로 `main`에 합침 |
 | 확인한 환경 | macOS 15.8.3 게스트, QEMU 10.0.13, virglrenderer 1.1.0, 호스트 AMD Radeon(RADV GFX1151), Mesa 26.2.8 |
 | 설계 | [VENUS-DESIGN.md](VENUS-DESIGN.md) |
 
@@ -36,7 +36,7 @@ options amdgpu lockup_timeout=10000,60000,10000,10000
 
 ## 2. 게스트 설정
 
-1. kext 0.9.14 이상을 설치합니다([INSTALL.md](INSTALL.md) §3).
+1. kext 0.9.3 이상을 설치합니다([INSTALL.md](INSTALL.md) §3).
 2. OpenCore boot-args에 `vvideo_3d=1`을 넣고 재부팅합니다([INSTALL.md](INSTALL.md) §5.1).
 3. 확인: `scripts/vvstat.sh`의 `render` 줄이 `enabled capset=ready`여야 합니다. `off`이면 boot-args나 호스트 옵션을 확인합니다.
 

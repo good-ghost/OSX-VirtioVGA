@@ -288,7 +288,7 @@ No deadline or overall duration constraint was given. Only man-day estimates for
 
 ### P7. Venus kernel transport (optional)
 
-The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development is on the `feature/venus-metal` branch. If WI-7.001 does not boot, the later WIs are not done.
+The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development was done on the `feature/venus-metal` branch (kext 0.9.4 to 0.9.14) and merged into `main` as 0.9.3 on 2026-12-03 (user decision). If WI-7.001 does not boot, the later WIs are not done.
 
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |

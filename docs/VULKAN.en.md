@@ -4,7 +4,7 @@ English | [한국어](VULKAN.md)
 
 | Item | Content |
 | ---- | ------- |
-| Status | Experimental (optional feature). `feature/venus-metal` branch, kext 0.9.14 or later |
+| Status | Experimental (optional feature). kext 0.9.3 or later. Tested as 0.9.4 to 0.9.14 on the development branch (`feature/venus-metal`) and merged into `main` as 0.9.3 |
 | Tested environment | macOS 15.8.3 guest, QEMU 10.0.13, virglrenderer 1.1.0, host AMD Radeon (RADV GFX1151), Mesa 26.2.8 |
 | Design | [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md) |
 
@@ -36,7 +36,7 @@ With a higher limit, the host screen also freezes that much longer when the host
 
 ## 2. Guest settings
 
-1. Install kext 0.9.14 or later ([INSTALL.en.md](INSTALL.en.md) §3).
+1. Install kext 0.9.3 or later ([INSTALL.en.md](INSTALL.en.md) §3).
 2. Add `vvideo_3d=1` to the OpenCore boot-args and reboot ([INSTALL.en.md](INSTALL.en.md) §5.1).
 3. Check: the `render` line of `scripts/vvstat.sh` must be `enabled capset=ready`. If it is `off`, check the boot-args and the host options.
 

@@ -46,6 +46,8 @@ constexpr int kMaxInterruptSourceIndex = 16;
 // 복구 경로 시험용 boot-arg와 지연 (WI-1.006). 부팅이 끝나고 상태 감시가 돌기 시작한 뒤에 흉내 낸다.
 constexpr const char *kTestResetBootArg = "vvideo_test_reset";
 constexpr uint32_t kTestResetDelayMs = 30000;
+// 값이 2이면 reset 대신 복구될 때까지 controlq를 알리지 않아 명령 시간 초과를 일으킨다 (T-13, main 0.9.2와 같은 뜻)
+constexpr int kTestMuteControl = 2;
 // 3D(Venus) 켜기 boot-arg (WI-7.004, REQ-080). 기본은 꺼짐.
 constexpr const char *kRenderBootArg = "vvideo_3d";
 // 시험 패턴 boot-arg와 시작 지연. 로그인하고 QEMU 창을 볼 시간을 준다.
@@ -906,8 +908,14 @@ void VirtioGpuDevice::testResetFired(OSObject *owner, IOTimerEventSource *)
     if (self == nullptr || self->mTransport == nullptr || self->mGivenUp) {
         return;
     }
-    VV_LOG_INFO("gpu: test: simulating external device reset");
     self->setProperty("VVTestResetDone", true);
+    int kind = 0;
+    if (PE_parse_boot_argn(kTestResetBootArg, &kind, sizeof(kind)) && kind == kTestMuteControl) {
+        VV_LOG_INFO("gpu: test: controlq will not be notified until recovery");
+        self->mTestMuteControl = true;
+        return;
+    }
+    VV_LOG_INFO("gpu: test: simulating external device reset");
     self->mTransport->reset();
 }
 

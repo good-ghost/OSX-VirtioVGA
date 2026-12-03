@@ -288,7 +288,7 @@ Metal 가속, Sequoia 배경, 투명 효과는 범위 밖입니다 (REQUIREMENT 
 
 ### P7. Venus 커널 전송 (선택)
 
-설계는 [VENUS-DESIGN.md](VENUS-DESIGN.md)를 따릅니다. 개발은 `feature/venus-metal` 브랜치에서 합니다. WI-7.001에서 부팅하지 못하면 이후 WI를 진행하지 않습니다.
+설계는 [VENUS-DESIGN.md](VENUS-DESIGN.md)를 따릅니다. 개발은 `feature/venus-metal` 브랜치에서 했고(kext 0.9.4~0.9.14), 2026-12-03 0.9.3으로 `main`에 병합했습니다(사용자 결정). WI-7.001에서 부팅하지 못하면 이후 WI를 진행하지 않습니다.
 
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |

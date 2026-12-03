@@ -71,6 +71,7 @@ The documents directly under `docs/` have English versions (`*.en.md`) in the sa
 | `packaging/` | Installer package build, OpenCore setup and removal scripts |
 | `scripts/` | Build, testing, measurement, environment collection, panic summary |
 | `tests/` | Unit tests (`scripts/test.sh`) |
+| `mesa/`             | Guest Vulkan (Mesa Venus) backend, patches, build and test scripts ([docs/VULKAN.en.md](docs/VULKAN.en.md)) |
 | `docs/` | Requirements, plans, installation and debugging documents |
 | `docs/OSX-KVM/` | Example host VM configurations (`mac.sh`, `macOS-libvirt-Sequoia.xml`) |
 

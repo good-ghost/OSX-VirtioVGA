@@ -1,5 +1,8 @@
 // Vulkan 로더를 거쳐 Venus 장치에서 compute, 오프스크린 렌더링, 긴 GPU 작업을 확인한다 (WI-8.003, AC-13).
-// 사용법: vk_check [compute|render|long [초]|all]   (기본 all, long은 기본 4초)
+// 사용법: vk_check [compute|render|long [초]|lost [초]|perf|all]   (기본 all, long·lost는 기본 4초)
+//   lost  긴 작업 뒤 호스트에 직접 묻는 호출(VN_PERF=no_query_feedback일 때 vkGetQueryPoolResults)과
+//         다음 작업의 결과로 호스트가 장치 손실을 알리는지 본다 (WI-8.004, T-15)
+//   perf  빈 제출 처리량, fence 왕복, 메모리 할당·매핑·해제, compute 시간을 잰다 (WI-8.004)
 // 장치는 이름에 "Venus"와 "RADV"가 들어간 것을 고른다. 없으면 실패다.
 #include <inttypes.h>
 #include <stdio.h>
@@ -238,6 +241,91 @@ static void testLong(double target)
     check(took > target * 0.3, "long job took long", (long)(took * 1000));
 }
 
+// 호스트에 직접 묻는 호출. 쿼리 결과를 기다리지 않으므로 정상이면 VK_NOT_READY, 장치를 잃었으면 VK_ERROR_DEVICE_LOST
+static VkResult hostQuery(void)
+{
+    const VkQueryPoolCreateInfo info = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                        .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 1};
+    VkQueryPool pool = VK_NULL_HANDLE;
+    VkResult r = vkCreateQueryPool(gDevice, &info, NULL, &pool);
+    if (r != VK_SUCCESS) {
+        return r;
+    }
+    uint64_t value = 0;
+    r = vkGetQueryPoolResults(gDevice, pool, 0, 1, sizeof(value), &value, sizeof(value), VK_QUERY_RESULT_64_BIT);
+    vkDestroyQueryPool(gDevice, pool, NULL);
+    return r;
+}
+
+static void testLost(double target)
+{
+    printf("before: host query %d\n", hostQuery());
+    testLong(target);
+    printf("after long job: host query %d\n", hostQuery());
+    uint64_t wrong = 0;
+    const double took = runCompute(kComputeCount, 99, 8, 1, &wrong);
+    printf("next compute: %.1f ms, wrong %" PRIu64 ", host query %d\n", took * 1000, wrong, hostQuery());
+}
+
+static void testPerf(void)
+{
+    enum { kSubmits = 2000, kFences = 200, kAllocs = 20 };
+    const VkFenceCreateInfo fenceInfo = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFence fence = VK_NULL_HANDLE;
+    VK(vkCreateFence(gDevice, &fenceInfo, NULL, &fence));
+    double started = seconds();
+    for (int i = 0; i < kSubmits; ++i) {
+        VK(vkQueueSubmit(gQueue, 0, NULL, i + 1 == kSubmits ? fence : VK_NULL_HANDLE));
+    }
+    VK(vkWaitForFences(gDevice, 1, &fence, VK_TRUE, 60ull * 1000000000ull));
+    const double submitUs = (seconds() - started) * 1e6 / kSubmits;
+    double fenceMs[kFences];
+    double sum = 0;
+    for (int i = 0; i < kFences; ++i) {
+        vkResetFences(gDevice, 1, &fence);
+        const double one = seconds();
+        VK(vkQueueSubmit(gQueue, 0, NULL, fence));
+        VK(vkWaitForFences(gDevice, 1, &fence, VK_TRUE, 60ull * 1000000000ull));
+        fenceMs[i] = (seconds() - one) * 1000;
+        sum += fenceMs[i];
+    }
+    for (int i = 1; i < kFences; ++i) {  // 정렬해 중앙값과 99번째 백분위를 본다
+        for (int j = i; j > 0 && fenceMs[j - 1] > fenceMs[j]; --j) {
+            const double swap = fenceMs[j];
+            fenceMs[j] = fenceMs[j - 1];
+            fenceMs[j - 1] = swap;
+        }
+    }
+    vkDestroyFence(gDevice, fence, NULL);
+    printf("perf: empty submit %.1f us each (%d with one fence)\n", submitUs, kSubmits);
+    printf("perf: fence round trip avg %.2f ms, median %.2f, p99 %.2f, max %.2f (%d)\n", sum / kFences,
+           fenceMs[kFences / 2], fenceMs[kFences * 99 / 100], fenceMs[kFences - 1], kFences);
+    double allocMs = 0, mapMs = 0, writeMs = 0, freeMs = 0;
+    for (int i = 0; i < kAllocs; ++i) {
+        double t0 = seconds();
+        Buffer b = makeBuffer(4 * 1024 * 1024, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        double t1 = seconds();
+        memset(b.mapped, i, 4 * 1024 * 1024);
+        double t2 = seconds();
+        freeBuffer(&b);
+        double t3 = seconds();
+        allocMs += (t1 - t0) * 1000;  // 생성·할당·연결·매핑
+        writeMs += (t2 - t1) * 1000;
+        freeMs += (t3 - t2) * 1000;
+    }
+    (void)mapMs;
+    printf("perf: 4 MiB host-visible buffer create+map %.1f ms, CPU write %.2f ms, unmap+free %.1f ms (avg of %d)\n",
+           allocMs / kAllocs, writeMs / kAllocs, freeMs / kAllocs, kAllocs);
+    uint64_t wrong = 0;
+    double best = 1e9;
+    for (int i = 0; i < 5; ++i) {
+        const double took = runCompute(kComputeCount, 5, 8, 1, &wrong);
+        best = took < best ? took : best;
+        check(wrong == 0, "perf compute", (long)wrong);
+    }
+    printf("perf: compute %u values (create, dispatch, wait) best %.1f ms\n", kComputeCount, best * 1000);
+}
+
 static void testRender(void)
 {
     const VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -440,6 +528,12 @@ int main(int argc, char **argv)
         }
         if (strcmp(mode, "long") == 0 || strcmp(mode, "all") == 0) {
             testLong(target);
+        }
+        if (strcmp(mode, "lost") == 0) {
+            testLost(target);
+        }
+        if (strcmp(mode, "perf") == 0) {
+            testPerf();
         }
     }
     if (gDevice != VK_NULL_HANDLE) {

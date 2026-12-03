@@ -322,7 +322,7 @@ Priorities use MoSCoW (M=Must, S=Should, C=Could, W=Won't this time).
 | NFR-013 | Observability | Keep `keepsyms=1` so the cause can be found on a panic, and log the main state transitions |
 | NFR-014 | Security | All input and device responses are validated, with limits on counts, sizes and memory. Only root or the console user can use it. Resources of other contexts cannot be accessed |
 | NFR-015 | Compatibility | With `vvideo_3d` off, feature negotiation and 2D behavior are the same as 0.9.1 |
-| NFR-016 | Stability | 0 panics, 0 device resets and 0 resource leaks in a 24-hour repeated test |
+| NFR-016 | Stability | 0 panics, 0 device resets and 0 resource leaks in a 24-hour repeated test (user decision on 2026-12-02: the M5 test runs for 12 hours) |
 | NFR-017 | License | Venera and NullMoth code is not used. Materials consulted are recorded in the documents |
 
 ## 7. Technical constraints and design policy

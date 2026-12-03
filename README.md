@@ -71,6 +71,7 @@ packaging/build-pkg.sh
 | `packaging/`        | 설치 패키지 빌드, OpenCore 설정·제거 스크립트                 |
 | `scripts/`          | 빌드, 시험, 측정, 환경 수집, 패닉 요약                       |
 | `tests/`            | 단위 테스트 (`scripts/test.sh`)                              |
+| `mesa/`             | 게스트 Vulkan(Mesa Venus) 백엔드, 패치, 빌드·시험 스크립트 ([docs/VULKAN.md](docs/VULKAN.md)) |
 | `docs/`             | 요구사항, 계획, 설치·디버깅 문서                             |
 | `docs/OSX-KVM/`     | 호스트 VM 구성 예시 (`mac.sh`, `macOS-libvirt-Sequoia.xml`)   |
 

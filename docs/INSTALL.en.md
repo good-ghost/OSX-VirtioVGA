@@ -125,7 +125,7 @@ sudo /usr/libexec/PlistBuddy -c "Set :NVRAM:Add:7C436110-AB2A-4BBB-A880-FE41995C
 | `vvideo_autoresize` | 0 / 1 | Info.plist value | Automatic host window-size switching (§5.4) |
 | `vvideo_log` | 0 / 1 / 2 | 1 | Log level (0 error, 1 info, 2 debug) |
 | `vvideo_irq` | 0 / 1 / 2 | 0 | Interrupt mode (MSI-X / INTx / Poll). On this device, 1 falls back to Poll |
-| `vvideo_3d` | 0 / 1 | 0 | In development (0.9.4 and later): negotiates 3D (Venus) features and queries capsets. Needs `venus=on,blob=on,hostmem=` on the host. Works in 2D if the conditions are not met |
+| `vvideo_3d` | 0 / 1 | 0 | Experimental (0.9.4 and later): turns on guest Vulkan (Venus). The host needs `venus=on,blob=on,hostmem=`; if the conditions are not met it works in 2D. See [VULKAN.en.md](VULKAN.en.md) for how to use it |
 | `vvideo_fail` | 1 / 2 / 3 | none | For testing: injects a failure at the transport layer, device initialization, or framebuffer stage (to check that it falls back to IONDRV) |
 | `vvideo_test_reset` | 1 | none | For testing: simulates a device reset after 30 seconds |
 | `vvideo_test_pattern` | 1 | none | For testing: color bands for 15 seconds after 90 seconds |

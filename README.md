@@ -27,7 +27,7 @@ Metal(GPU 가속)은 범위 밖입니다. 투명 효과와 Metal로 그리는 �
 
 ## 설치
 
-- **새 VM**: GitHub Releases의 `VirtioVGA-0.9.2.pkg`로 설치합니다. 순서는 [docs/NEW-VM-INSTALL.md](docs/NEW-VM-INSTALL.md)를 따라 주세요. 패키지를 설치하고 `opencore-setup.sh`를 한 번 실행한 뒤 재부팅하면 됩니다.
+- **새 VM**: GitHub Releases의 `VirtioVGA-0.9.3.pkg`로 설치합니다. 순서는 [docs/NEW-VM-INSTALL.md](docs/NEW-VM-INSTALL.md)를 따라 주세요. 패키지를 설치하고 `opencore-setup.sh`를 한 번 실행한 뒤 재부팅하면 됩니다.
 - **소스에서 빌드해 설치·교체**(개발용), 설정값, 롤백: [docs/INSTALL.md](docs/INSTALL.md)
 - **문제가 생겼을 때**: [docs/DEBUGGING.md](docs/DEBUGGING.md)
 

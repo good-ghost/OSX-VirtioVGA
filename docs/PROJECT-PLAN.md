@@ -288,7 +288,7 @@ Metal 가속, Sequoia 배경, 투명 효과는 범위 밖입니다 (REQUIREMENT 
 
 ### P7. Venus 커널 전송 (선택)
 
-설계는 [VENUS-DESIGN.md](VENUS-DESIGN.md)를 따릅니다. 개발은 `feature/venus-metal` 브랜치에서 했고(kext 0.9.4~0.9.14), 2026-12-03 0.9.3으로 `main`에 병합했습니다(사용자 결정). WI-7.001에서 부팅하지 못하면 이후 WI를 진행하지 않습니다.
+설계는 [VENUS-DESIGN.md](VENUS-DESIGN.md)를 따릅니다. 개발은 `feature/venus-metal` 브랜치에서 했고(kext 0.9.4~0.9.14), 2026-12-03 0.9.3으로 `main`에 병합했습니다(사용자 결정). 병합본 0.9.3 overlay 확인(같은 날): 3D 끔에서 협상 4294967298, AC-02·03, 모드 전환 100/100, 잠자기 3/3, timeouts·recoveries 0. 3D 켬과 `vvideo_test_reset=2`에서 명령 시간 초과 뒤 복구 1회(`command-timeout`), 이어 `vulkaninfo`·compute·렌더링·`vn_smoke`·`vvrender basic`·`fuzz`·`kill` 실패 0, 자원 0. 새 패닉 0. WI-7.001에서 부팅하지 못하면 이후 WI를 진행하지 않습니다.
 
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |

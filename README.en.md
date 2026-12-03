@@ -27,7 +27,7 @@ Metal (GPU acceleration) is out of scope. Transparency effects and wallpapers dr
 
 ## Installation
 
-- **New VM**: install with `VirtioVGA-0.9.2.pkg` from GitHub Releases. Follow the steps in [docs/NEW-VM-INSTALL.en.md](docs/NEW-VM-INSTALL.en.md). Install the package, run `opencore-setup.sh` once, then reboot.
+- **New VM**: install with `VirtioVGA-0.9.3.pkg` from GitHub Releases. Follow the steps in [docs/NEW-VM-INSTALL.en.md](docs/NEW-VM-INSTALL.en.md). Install the package, run `opencore-setup.sh` once, then reboot.
 - **Build from source and install/replace** (for development), settings, rollback: [docs/INSTALL.en.md](docs/INSTALL.en.md)
 - **When something goes wrong**: [docs/DEBUGGING.en.md](docs/DEBUGGING.en.md)
 

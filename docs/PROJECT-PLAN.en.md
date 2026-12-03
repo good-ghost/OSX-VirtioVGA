@@ -288,7 +288,7 @@ No deadline or overall duration constraint was given. Only man-day estimates for
 
 ### P7. Venus kernel transport (optional)
 
-The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development was done on the `feature/venus-metal` branch (kext 0.9.4 to 0.9.14) and merged into `main` as 0.9.3 on 2026-12-03 (user decision). If WI-7.001 does not boot, the later WIs are not done.
+The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development was done on the `feature/venus-metal` branch (kext 0.9.4 to 0.9.14) and merged into `main` as 0.9.3 on 2026-12-03 (user decision). The merged 0.9.3 was checked on an overlay the same day: with 3D off, negotiated 4294967298, AC-02 and 03, 100/100 mode switches, sleep 3/3, timeouts and recoveries 0. With 3D on and `vvideo_test_reset=2`, 1 recovery after a command timeout (`command-timeout`), then `vulkaninfo`, compute, rendering, `vn_smoke`, `vvrender basic`, `fuzz` and `kill` with 0 failures and 0 resources left. No new panics. If WI-7.001 does not boot, the later WIs are not done.
 
 | Status | ID        | Description                                         | Man-day |
 | ------ | --------- | --------------------------------------------------- | ------- |

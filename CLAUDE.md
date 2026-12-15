@@ -44,4 +44,4 @@ WI 하나를 끝낼 때 다음 순서를 지킵니다.
 - 시스템 로그를 볼 때는 `/usr/bin/log`를 씁니다 (zsh에서 `log`는 내장 명령).
 - 커널 패닉: `python3 -I scripts/panic-summary.py [보고서]`. build.sh가 dSYM을 `build/dsym-archive/<UUID>.dSYM`에 보관하므로 `build/`를 지우지 않습니다. 자세한 절차는 docs/DEBUGGING.md.
 - 드라이버 적용 전/후 비교: `scripts/collect-env.sh --save <label>`로 저장하고 `scripts/compare-env.sh <이전> <이후>`로 비교합니다 (종료 코드 0 = 차이 없음, 1 = 차이 있음). 부팅마다 바뀌는 값은 비교에서 지웁니다.
-- 배포 패키지: `packaging/build-pkg.sh` → `build/pkg/VirtioVGA-<버전>.pkg`(서명 없음)와 `.sha256`. release 빌드와 단위 테스트를 함께 돌립니다. 버전은 `kext/Info.plist`·`kext-helper/Info.plist`에서 바꿉니다. GitHub 릴리스 업로드는 사용자가 직접 합니다.
+- 배포 패키지: `packaging/build-pkg.sh` → `build/pkg/VirtioVGA-<버전>.pkg`(서명 없음)와 `.sha256`. release 빌드와 단위 테스트를 함께 돌립니다. 버전은 `kext/Info.plist`·`kext-helper/Info.plist`에서 바꿉니다. GitHub 릴리스는 사용자가 요청하면 Claude가 `gh`로 만들고 태그에서 다시 빌드한 pkg와 `.sha256`을 첨부합니다(노트는 `packaging/RELEASE-NOTES-<버전>.md`). 공개 작업이므로 태그 푸시와 릴리스 생성·노트 수정 전에 매번 사용자 확인을 받습니다(2026-12-15 사용자 지시).

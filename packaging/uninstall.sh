@@ -10,6 +10,7 @@ readonly SUPPORT_DIR="/Library/Application Support/VirtioVGA"
 readonly KEXT=/Library/Extensions/VirtioVGA.kext
 readonly AGENT_LABEL=local.virtiovga.vvresize
 readonly AGENT_PLIST=/Library/LaunchAgents/$AGENT_LABEL.plist
+readonly PREF_PANE=/Library/PreferencePanes/VirtioVGA.prefPane
 
 if (( EUID != 0 )); then
     print -u2 "root 권한이 필요합니다: sudo $0"
@@ -24,6 +25,7 @@ if [[ -n $console_user && $console_user != root ]]; then
 fi
 rm -f "$AGENT_PLIST"
 rm -rf "$KEXT"
+rm -rf "$PREF_PANE"
 # 지운 kext를 보조 kernel collection에서 빼기 위해 다시 만듭니다.
 kmutil create -n aux --no-boot --no-system-collection 2>/dev/null || kmutil rebuild 2>/dev/null || true
 pkgutil --forget local.virtiovga.pkg >/dev/null 2>&1 || true

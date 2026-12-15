@@ -28,7 +28,8 @@ No deadline or overall duration constraint was given. Only man-day estimates for
 | P6    | Extensions (optional, Could) | 2 | 4.5 | 63.0  |                                            |
 | P7    | Venus kernel transport (optional) | 10 | 19.0 | 82.0 | **M4**: kernel transport complete (AC-10 to 12) |
 | P8    | Guest Vulkan (optional) | 4  | 13.0    | 95.0  | **M5**: guest Vulkan (AC-13)               |
-| Total |                      | 65    | 95.0    |       |                                            |
+| P9    | 0.9.4: 2D improvements and macOS 13, 14, 26 (from OSX-VirtioMETAL) | 5 | 5.0 | 100.0 | **0.9.4** release (with binaries) |
+| Total |                      | 70    | 100.0   |       |                                            |
 
 ## 3. Working rules
 
@@ -360,6 +361,29 @@ The design is [VENUS-DESIGN.en.md](VENUS-DESIGN.en.md). Development was done on 
   - [X] Recorded performance (including fence latency) — 2026-12-02 on a 0.9.14 overlay (`vk_check perf`): empty submission 4.1 µs, fence round trip average 3.22 ms, median 0.09 ms, p99 11.85 ms, max 12.03 ms (200 times), 4 MiB host-visible buffer create and map 1.1 ms, CPU write 4.40 ms, free 95.5 ms (T-12), compute of 1 million values 9.0 ms, instance create 7 ms and destroy 301 ms
   - [X] Passed NFR-016 — 12 hours from 2026-12-02 18:00 to 12-03 06:00: 1393 cycles, 0 failures, 0 unreclaimed resources, all 1,625,160 submissions completed, timeouts, recoveries, device-errors and flush-errors 0, no panics. Driver object counts (VirtioGpuDevice, Render, UserClient, Queue, VVDmaBuffer) were the same from start to end. System-wide wired memory grew once by about 105 MB around midnight and stayed flat afterwards (cause not found, no repeated growth). Conditions: by user decision on 2026-12-02 this test runs for 12 hours (starting around 6 p.m.). `build/t804.sh`: compute, rendering, `vn_smoke` and `vvrender basic` in cycles of a little over a minute, `kill -9` while running every 10 cycles, a check that resources return to 0 every cycle, and kernel object counts, wired memory and panics recorded every 10 minutes. Because of the host limit (T-15) no work longer than 2 seconds is included
 
+### P9. 0.9.4: 2D improvements and macOS 13, 14, 26 (from OSX-VirtioMETAL)
+
+Brings in the 2D improvements made by [OSX-VirtioMETAL](https://github.com/good-ghost/OSX-VirtioMETAL), which branched off from VirtioVGA 0.9.3, and releases them as 0.9.4 (user instruction 2026-12-15, REQUIREMENT v1.6). Metal code (bundle, Metal service, compositing switch) is not brought in.
+
+| Status | ID        | Description                                         | Man-day |
+| ------ | --------- | --------------------------------------------------- | ------- |
+| [X]    | WI-9.001  | Bring in 2D kext improvements, deployment target 13.0 | 1.5 |
+| [X]    | WI-9.002  | Rename the window-resize agent ("VirtioVGA Dynamic Resize") | 0.5 |
+| [X]    | WI-9.003  | System Settings pane (status and license) | 1 |
+| [X]    | WI-9.004  | Support for macOS 13, 14, 15 and 26 and the new VM install flow | 1.5 |
+| [ ]    | WI-9.005  | Release 0.9.4 (with binaries) | 0.5 |
+
+- WI-9.001
+  - [X] The boot screen changes (black first scanout, deferred first SET_SCANOUT, ending the hold on a same-resolution mode set), polling fallback when MSI-X fails on 13 and 14 with 1 ms polling while there is work, and deployment target 13.0 are brought in, and build and unit tests pass (REQ-091, NFR-008) — 2026-12-15. The six 2D commits from OSX-VirtioMETAL applied without conflicts (the rest are Metal only and were left out). Build OK, 160 unit tests with 0 failures. Polling confirmed on 13 and 14
+- WI-9.002
+  - [X] The agent is installed and runs as the app bundle "VirtioVGA Dynamic Resize", and the `vvresize` of 0.9.3 is removed (REQ-089) — 2026-12-15. Runs as the app bundle on 13, 14 and 15.8.4. On the 26.7.4 test VM it does not start at login (`launchctl kickstart` starts it; the same with OSX-VirtioMETAL 0.16.0; cause unknown, recorded as a known issue)
+- WI-9.003
+  - [X] The pane shows the pane, driver and helper kext versions, interrupt mode, macOS and agent status, the license window opens, and the layout is right in Korean and English, light and dark (REQ-090) — 2026-12-15. `tests/prefpane/render.m` checked margin 20 and value column position (Korean and English × light and dark). On 13 and 26 with the package installed, the pane shows pane, driver and helper kext 0.9.4, polling/MSI-X and agent status correctly
+- WI-9.004
+  - [X] On 13, 14, 15 (15.8.3, 15.8.4) and 26 (26.7.3, 26.7.4), after installing the pkg, OpenCore setup and a restart the driver loads, mode switches and display sleep work, and removal works (NFR-008) — 2026-12-15. On 13.7.8, 14.8.9, 15.8.4 and 26.7.4 under `-snapshot`: remove the previous driver → install the pkg → `opencore-setup.sh` → restart: both kexts 0.9.4, polling on 13 and 14 and MSI-X on 15 and 26, 10 mode switches with 0 failures, display sleep and wake, no kext, pane or agent left after removal, 0 new panics. 15.8.3 was left out of this test by user instruction (dev VM), and the 26.7.3 VM was merged into 26.7.4, so neither was tested with this package (the same kext code was tested in OSX-VirtioMETAL 0.16.0)
+- WI-9.005
+  - [ ] The 0.9.4 pkg and sha256 are on the GitHub release, and `main` and `v0.9.4` exist
+
 ## 5. Requirements traceability
 
 Requirements marked `W` (excluded from this scope) have no WI.
@@ -429,6 +453,9 @@ Requirements marked `W` (excluded from this scope) have no WI.
 | REQ-086  | M    | WI-7.006, WI-7.008              |
 | REQ-087  | S    | WI-8.001, WI-8.002, WI-8.003    |
 | REQ-088  | S    | WI-7.008                        |
+| REQ-089  | S    | WI-9.002                        |
+| REQ-090  | S    | WI-9.003                        |
+| REQ-091  | S    | WI-9.001                        |
 | NFR-001  |      | WI-4.003, WI-5.001              |
 | NFR-002  |      | WI-5.002                        |
 | NFR-003  |      | WI-5.003                        |
@@ -436,7 +463,7 @@ Requirements marked `W` (excluded from this scope) have no WI.
 | NFR-005  |      | WI-5.004                        |
 | NFR-006  |      | WI-1.002, WI-2.002, WI-3.003, WI-5.005 |
 | NFR-007  |      | WI-5.005                        |
-| NFR-008  |      | WI-5.006                        |
+| NFR-008  |      | WI-5.006, WI-9.001, WI-9.004    |
 | NFR-009  |      | WI-5.006                        |
 | NFR-010  |      | WI-0.006                        |
 | NFR-011  |      | WI-0.008                        |

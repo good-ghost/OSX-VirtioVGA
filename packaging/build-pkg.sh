@@ -7,8 +7,11 @@
 #       VirtioVGANdrvBlocker.kext   OpenCore에 넣을 보조 kext (opencore-setup.sh가 EFI로 복사)
 #       opencore-setup.sh           OpenCore config.plist 설정 (사용자가 sudo로 직접 실행)
 #       uninstall.sh                제거
-#       vvstat, vvresize            상태 조회 도구, 창 크기 자동 전환 에이전트
+#       LICENSE                     이 프로젝트의 MIT 라이선스
+#       vvstat                      상태 조회 도구
+#       VirtioVGA Dynamic Resize.app 창 크기 자동 전환 에이전트(로그인 항목에 이 이름으로 보임, WI-9.002)
 #   /Library/LaunchAgents/local.virtiovga.vvresize.plist        에이전트 자동 시작
+#   /Library/PreferencePanes/VirtioVGA.prefPane                  설정 패널(시스템 설정, WI-9.003)
 #
 # 사용법: packaging/build-pkg.sh   (release 빌드를 새로 만듭니다)
 set -eu
@@ -17,7 +20,14 @@ readonly PKG_DIR="$ROOT/build/pkg"
 readonly STAGE="$PKG_DIR/root"
 readonly SUPPORT="$STAGE/Library/Application Support/VirtioVGA"
 readonly IDENTIFIER=local.virtiovga.pkg
-readonly MIN_MACOS=15.0
+# 배포 대상은 scripts/macos-target.sh 한 곳에 둔다(WI-9.001).
+. "$ROOT/scripts/macos-target.sh"
+readonly MIN_MACOS=$VV_MACOS_MIN
+# opencore-setup.sh는 저장소에서도 그대로 실행되어 최소 커널을 직접 둔다. 공용 값과 같은지 확인한다.
+grep -q "^readonly MIN_KERNEL=$VV_KERNEL_MIN " "$ROOT/packaging/opencore-setup.sh" || {
+    print -u2 "packaging/opencore-setup.sh의 MIN_KERNEL이 scripts/macos-target.sh의 VV_KERNEL_MIN($VV_KERNEL_MIN)과 다릅니다"
+    exit 1
+}
 
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$ROOT/kext/Info.plist")
 readonly VERSION=$version
@@ -28,7 +38,7 @@ readonly PRODUCT="$PKG_DIR/VirtioVGA-$VERSION.pkg"
 "$ROOT/scripts/test.sh"
 
 rm -rf "$PKG_DIR"
-mkdir -p "$STAGE/Library/Extensions" "$SUPPORT" "$STAGE/Library/LaunchAgents"
+mkdir -p "$STAGE/Library/Extensions" "$SUPPORT" "$STAGE/Library/LaunchAgents" "$STAGE/Library/PreferencePanes"
 ditto --norsrc --noextattr "$ROOT/build/VirtioVGA.kext" "$STAGE/Library/Extensions/VirtioVGA.kext"
 ditto --norsrc --noextattr "$ROOT/build/VirtioVGANdrvBlocker.kext" "$SUPPORT/VirtioVGANdrvBlocker.kext"
 # 디버그 심볼 표에 빌드한 사람의 폴더 경로가 남는다(0.9.1 pkg에서 확인). 코드와 UUID는 바뀌지 않고, 분석용 dSYM은 build/에 있다.
@@ -36,9 +46,12 @@ strip -S "$STAGE/Library/Extensions/VirtioVGA.kext/Contents/MacOS/VirtioVGA" \
     "$SUPPORT/VirtioVGANdrvBlocker.kext/Contents/MacOS/VirtioVGANdrvBlocker"
 install -m 755 "$ROOT/packaging/opencore-setup.sh" "$SUPPORT/opencore-setup.sh"
 install -m 755 "$ROOT/packaging/uninstall.sh" "$SUPPORT/uninstall.sh"
+install -m 644 "$ROOT/LICENSE" "$SUPPORT/LICENSE"
+"$ROOT/prefpane/build.sh"
+ditto --norsrc --noextattr "$ROOT/build/VirtioVGA.prefPane" "$STAGE/Library/PreferencePanes/VirtioVGA.prefPane"
 clang -Wall -Wextra -Werror -O2 -mmacosx-version-min=$MIN_MACOS -framework IOKit -framework CoreFoundation \
     -o "$SUPPORT/vvstat" "$ROOT/tools/vvstat.c"
-swiftc -O -target x86_64-apple-macos$MIN_MACOS -o "$SUPPORT/vvresize" "$ROOT/tools/vvresize.swift"
+"$ROOT/packaging/build-vvresize-app.sh" "$SUPPORT"
 install -m 644 "$ROOT/packaging/resources/local.virtiovga.vvresize.plist" "$STAGE/Library/LaunchAgents/"
 plutil -lint "$STAGE/Library/LaunchAgents/local.virtiovga.vvresize.plist"
 
@@ -63,7 +76,7 @@ done
 pkgbuild --root "$STAGE" --component-plist "$COMPONENT_PLIST" --identifier "$IDENTIFIER" --version "$VERSION" \
     --install-location / --scripts "$ROOT/packaging/scripts" --ownership recommended "$COMPONENT"
 
-# 배포 정의: 제목, macOS 15 이상, Intel(x86_64)만.
+# 배포 정의: 제목, 지원하는 가장 낮은 macOS 이상, Intel(x86_64)만.
 readonly DISTRIBUTION="$PKG_DIR/distribution.xml"
 cat > "$DISTRIBUTION" <<EOF
 <?xml version="1.0" encoding="utf-8"?>

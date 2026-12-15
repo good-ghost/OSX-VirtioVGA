@@ -2,7 +2,7 @@
 
 [English](INSTALL.en.md) | 한국어
 
-대상 환경: OSX-KVM 게스트 macOS 15.x (확인: 15.8.3 `24H241`), OpenCore 1.0.6, EFI 파티션 `disk0s1`, QEMU `-device virtio-vga`.
+대상 환경: OSX-KVM 게스트 macOS 13.7.8 `22H730`, 14.8.9 `23J631`, 15.8.3 `24H241`, 15.8.4 `24H326`, 26.7.3 `25G342`, 26.7.4 `25G429`(0.9.4부터, 0.9.3까지는 15.x만), OpenCore 1.0.6·1.0.8, EFI 파티션 `disk0s1`, QEMU `-device virtio-vga`.
 2026-11-25 기준으로 다시 썼습니다(WI-5.009). 설정이 바뀌면 이 문서도 고칩니다.
 
 kext는 커널에서 돕니다. 설치·갱신할 때마다 §1의 준비를 먼저 해 주세요.
@@ -15,7 +15,7 @@ kext는 커널에서 돕니다. 설치·갱신할 때마다 §1의 준비를 먼
 | --------- | ---- | --------- | ---- |
 | `VirtioVGA.kext` (본 드라이버) | `/Library/Extensions` | 보조 kernel collection (`kmutil load -z -p` 후 재부팅) | virtio-gpu 장치 초기화, `IOFramebuffer`, 화면 전송, 커서, EDID |
 | `VirtioVGANdrvBlocker.kext` (보조) | `EFI/OC/Kexts` | OpenCore 주입 (Boot KC) | 부팅 초기에 GPU PCI 장치에 `AAPL,iokit-ignore-ndrv`를 붙여 IONDRV가 붙지 않게 합니다 |
-| `vvresize` | pkg: `/Library/Application Support/VirtioVGA` + `/Library/LaunchAgents`, 개발용: `~/Library/Application Support/VirtioVGA` (`scripts/vvresize-agent.sh install`) | 로그인 때 시작 | 호스트 창 크기 자동 전환을 마무리합니다 (§5.4). 둘 중 하나만 둡니다 |
+| 에이전트 `VirtioVGA Dynamic Resize`(0.9.3까지 `vvresize`) | pkg: `/Library/Application Support/VirtioVGA/VirtioVGA Dynamic Resize.app` + `/Library/LaunchAgents`, 개발용: `~/Library/Application Support/VirtioVGA` (`scripts/vvresize-agent.sh install`) | 로그인 때 시작 | 호스트 창 크기 자동 전환을 마무리합니다 (§5.4). 둘 중 하나만 둡니다 |
 | 도구 (pkg) | `/Library/Application Support/VirtioVGA` | — | `opencore-setup.sh`(OpenCore 설정), `uninstall.sh`(제거), `vvstat`(상태 조회) |
 
 - 본 드라이버를 OpenCore로 주입하지 않는 이유: IOGraphicsFamily 심볼을 쓰는 kext는 OpenCore 주입으로 로드되지 않습니다(T-04).
@@ -155,7 +155,7 @@ scripts/vvctl.sh dirty 1
 호스트에서 QEMU 창 크기를 바꾸면 게스트 해상도가 그 크기로 바뀝니다. 드라이버와 에이전트 두 부분으로 됩니다.
 
 1. 드라이버: 창 크기 이벤트를 받으면 그 크기를 동적 모드(ID 100)로 넣고, 이벤트가 600 ms 멎으면 IOGraphics에 연결 변경을 알립니다. WindowServer가 모드 목록을 다시 읽고 EDID 기본 해상도(= 창 크기)인 ID 100으로 바꿉니다.
-2. 에이전트(`vvresize`): WindowServer는 그 뒤 디스플레이 설정에 저장된 모드로 돌아갑니다. 저장된 모드가 표준 모드(예: 시스템 설정에서 고른 1920×1080)면 에이전트가 ID 100으로 다시 바꾸고 설정에 저장합니다. 한 번 저장되면 그다음부터는 WindowServer만으로 바뀝니다.
+2. 에이전트(`VirtioVGA Dynamic Resize`, 0.9.3까지 `vvresize`): WindowServer는 그 뒤 디스플레이 설정에 저장된 모드로 돌아갑니다. 저장된 모드가 표준 모드(예: 시스템 설정에서 고른 1920×1080)면 에이전트가 ID 100으로 다시 바꾸고 설정에 저장합니다. 한 번 저장되면 그다음부터는 WindowServer만으로 바뀝니다.
 
 설치·확인·제거 (sudo 필요 없음, 로그 `~/Library/Logs/vvresize.log`):
 
@@ -251,6 +251,7 @@ sudo shutdown -r now
 | 실행 중 언로드 | 지원하지 않습니다. 화면을 맡은 동안 `kmutil unload`를 하면 VM이 패닉 상태로 멈춥니다 (WI-5.003) |
 | 시스템 잠자기 | 사용하지 않는 설정(`pmset -a sleep 0`)을 권합니다. QEMU VM은 S3에서 키 입력으로 깨어나지 않습니다. 잠들기는 패닉 없이 되지만 깨어나기는 시험하지 못했습니다 (WI-4.003) |
 | 디스플레이 잠자기 | 지원. 잠자기 동안 호스트 창에 "Display output is not active."가 보이고 키 입력으로 돌아옵니다 (WI-4.002) |
+| 26에서 에이전트가 시작되지 않음 | 26.7.4 시험 VM에서 로그인할 때 창 크기 에이전트(VirtioVGA Dynamic Resize)가 시작되지 않았습니다(설정 패널에 "실행 중이 아님"). `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize`로 시작할 수 있습니다. 원인은 아직 모릅니다(0.9.4) |
 | Metal·투명 효과 | 없습니다. 2D 프레임버퍼 드라이버라 Metal 장치가 생기지 않습니다. Sequoia 같은 Metal 배경은 단색으로 대체되고 메뉴 막대·Dock은 불투명합니다 (Q-12, WI-5.007) |
 | 녹화 | 게스트 `screencapture -V`가 실패합니다. 화면 녹화는 호스트에서 합니다 |
 | 창 최소화 애니메이션 | 2560×1600 HiDPI에서 최소화(Genie)가 3~10초 걸리고 끊겨 보입니다. Metal이 없어 WindowServer가 CPU로 그리기 때문입니다. 1280×800 1:1에서는 IONDRV와 비슷한 1~3초. 우회: 1:1 모드 또는 Dock 최소화 효과 "크기 조절" |

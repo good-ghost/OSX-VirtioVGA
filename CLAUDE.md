@@ -22,7 +22,7 @@ WI 하나를 끝낼 때 다음 순서를 지킵니다.
 - kext는 커널에서 돕니다. 잘못되면 VM이 부팅되지 않습니다.
 - **실행 중인 시스템에 kext를 로드(`kmutil load`)하거나 EFI/OpenCore 설정을 바꾸는 일은 매번 사용자에게 확인을 받습니다.**
 - kext는 `/Library/Extensions`(보조 kernel collection)에 설치하고 `sudo kmutil load -z -p`로 등록한 뒤 재부팅합니다 (REQUIREMENT Q-01 v1.2, INSTALL.md §3). OpenCore 주입은 IOGraphicsFamily 심볼을 쓰는 kext를 올리지 못합니다(T-04). SIP는 `csr-active-config` 0x201(Kext Signing만 해제)에서 더 풀지 않습니다.
-- 대상은 macOS 15.x x86_64뿐입니다 (Q-05). 라이선스는 MIT로 정했습니다 (Q-10).
+- 대상은 macOS 13~26 x86_64의 시험한 빌드입니다(Q-05 v1.6, NFR-008). 배포 대상과 최소 커널은 `scripts/macos-target.sh` 한 곳에 둡니다. 라이선스는 MIT로 정했습니다 (Q-10).
 - 설치 전에 롤백 경로(드라이버를 뺀 OpenCore 부팅 항목, 또는 호스트 쪽 디스크 스냅샷)가 준비됐는지 확인합니다.
 - 호스트(QEMU)가 넘겨주는 값(응답 길이, scanout 수, EDID 크기 등)은 모두 범위를 검사한 뒤 씁니다.
 - Linux `drivers/gpu/drm/virtio` 등 GPL 코드는 복사하지 않습니다. VirtIO 사양(OASIS)과 공개 문서를 근거로 구현합니다.
@@ -37,7 +37,7 @@ WI 하나를 끝낼 때 다음 순서를 지킵니다.
   - 링크 경고 "libkmod.a … built for newer 'macOS' version (26.2)"는 SDK 라이브러리 때문이며 알려진 경고입니다.
 - 의존성 확인: `kmutil libraries -p build/VirtioVGA.kext` (종료 코드 0), `kmutil print-diagnostics -p build/VirtioVGA.kext`에서 `Dependencies: OK`. 소유권·서명 오류는 OpenCore 주입 방식에서는 무시합니다.
 - bundle id와 버전은 `kext/Info.plist`에서만 바꿉니다. build.sh가 읽어 `kmod_info`에 넣습니다.
-- build.sh는 kext가 쓰는 KPI가 `OSBundleLibraries`에 모두 선언됐는지 검사합니다. 실패하면 메시지의 라이브러리를 Info.plist에 추가합니다 (버전은 macOS 15 하한 `24.0`, 패밀리는 `1.0`).
+- build.sh는 kext가 쓰는 KPI가 `OSBundleLibraries`에 모두 선언됐는지 검사합니다. 실패하면 메시지의 라이브러리를 Info.plist에 추가합니다 (`com.apple.kpi.*`는 `scripts/macos-target.sh`의 최소 커널 주 버전 `22.0`, 패밀리는 `1.0`. build.sh가 검사합니다).
 - 단위 테스트: `scripts/test.sh` → `build/tests/vv-tests` (종료 코드 0 = 통과). 대상은 `kext/include/vv/`의 커널 비의존 코드이고 테스트는 `tests/*.cpp`에 `VV_TEST`로 씁니다. ASan·UBSan을 켜고 빌드합니다.
 - 사양 상수·구조체는 `kext/include/vv/VirtioSpec.hpp`, `VirtioGpuSpec.hpp`에만 둡니다. 매직 넘버를 코드에 직접 쓰지 않습니다.
 - 드라이버 로그: 통합 로그에는 남지 않습니다. `ioreg -r -c <클래스> -l -w0 | grep '"VV'`로 `VVLog` 속성을 읽습니다. 수준은 boot-arg `vvideo_log=0|1|2`.

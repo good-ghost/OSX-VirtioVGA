@@ -8,7 +8,7 @@ Starting with VirtioVGA 0.9.0, installation is done with an installer package (`
 
 | Item | Condition |
 | ---- | ---- |
-| Guest | macOS 15.x, Intel (x86_64). Verified version: 15.8.3 `24H241` |
+| Guest | Intel (x86_64) macOS 13.7.8 `22H730`, 14.8.9 `23J631`, 15.8.3 `24H241`, 15.8.4 `24H326`, 26.7.3 `25G342`, 26.7.4 `25G429` (from 0.9.4; 15.x only through 0.9.3). On 13 and 14 the driver uses polling instead of MSI-X |
 | Host | QEMU/KVM (OSX-KVM). The display device must be `-device virtio-vga` (or `virtio-vga-gl`) |
 | Boot loader | OpenCore. Verified version: 1.0.6. `Disabled` is recommended for `Misc > Security > SecureBootModel` |
 | Privileges | An administrator account (sudo) on the guest |
@@ -74,10 +74,10 @@ If OpenCore is in a separate image (for example `OpenCore.qcow2`), create a snap
 
 ## 3. Download the package
 
-Download `VirtioVGA-0.9.3.pkg` and `VirtioVGA-0.9.3.pkg.sha256` from Releases of the GitHub repository [good-ghost/OSX-VirtioVGA](https://github.com/good-ghost/OSX-VirtioVGA). Verify the downloaded file.
+Download `VirtioVGA-0.9.4.pkg` and `VirtioVGA-0.9.4.pkg.sha256` from Releases of the GitHub repository [good-ghost/OSX-VirtioVGA](https://github.com/good-ghost/OSX-VirtioVGA). Verify the downloaded file.
 
 ```bash
-shasum -a 256 -c VirtioVGA-0.9.3.pkg.sha256
+shasum -a 256 -c VirtioVGA-0.9.4.pkg.sha256
 ```
 
 It must print `OK`. Both files must be in the same folder.
@@ -87,7 +87,7 @@ It must print `OK`. Both files must be in the same folder.
 Installing from the terminal is recommended (it does not go through the signing warning).
 
 ```bash
-sudo installer -pkg VirtioVGA-0.9.3.pkg -target /
+sudo installer -pkg VirtioVGA-0.9.4.pkg -target /
 ```
 
 To install from Finder, right-click the file and choose **Open**. The package installs the following.
@@ -95,7 +95,8 @@ To install from Finder, right-click the file and choose **Open**. The package in
 | Location | Contents |
 | ---- | ---- |
 | `/Library/Extensions/VirtioVGA.kext` | Main driver. After installation it is registered in the auxiliary kernel collection with `kmutil load -z -p` |
-| `/Library/Application Support/VirtioVGA/` | Helper kext (`VirtioVGANdrvBlocker.kext`), `opencore-setup.sh`, `uninstall.sh`, `vvstat`, `vvresize` |
+| `/Library/Application Support/VirtioVGA/` | Helper kext (`VirtioVGANdrvBlocker.kext`), `opencore-setup.sh`, `uninstall.sh`, `vvstat`, `LICENSE`, the window-size agent `VirtioVGA Dynamic Resize.app` (`vvresize` through 0.9.3) |
+| `/Library/PreferencePanes/VirtioVGA.prefPane` | VirtioVGA pane in System Settings (status and license, 0.9.4) |
 | `/Library/LaunchAgents/local.virtiovga.vvresize.plist` | Automatic window-size switching agent (starts at login) |
 
 Even if the message "The install requires restarting now" appears, **do not reboot yet.** The OpenCore setup in the next step must be done first.
@@ -112,6 +113,8 @@ The script does the following.
 2. Backs up `config.plist` to `config.plist.bak-<time>-virtiovga`.
 3. Copies the helper kext `VirtioVGANdrvBlocker.kext` to `EFI/OC/Kexts` and adds an entry to `Kernel > Add`. This kext keeps the existing display driver (IONDRV) from attaching to the virtio GPU early in boot.
 4. Sets `csr-active-config` to `0x201` (`01020000`, only Kext Signing disabled). This is needed to load the unsigned main driver from the auxiliary kernel collection.
+
+**New VM with SIP still on** (from 0.9.4): the package cannot register the main kext on install and leaves it "pending". The first run then only adds SIP 0x201 and keeps the helper kext off (turning on the helper without the main kext leaves the boot screen stuck). After a restart, run `opencore-setup.sh` once more: it registers the main kext and turns the helper on. Restart again to finish. The script reports "(1/2)" on its last line.
 
 To see only what would change, run it with `--dry-run`. When it finishes, the last line of the output shows the command to revert. Write down the backup file name.
 

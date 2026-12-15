@@ -7,7 +7,7 @@ English | [한국어](REQUIREMENT.md)
 | Item      | Content                                                      |
 | --------- | ------------------------------------------------------------ |
 | Document  | `docs/REQUIREMENT.md`                                        |
-| Version   | 1.5                                                          |
+| Version   | 1.6                                                          |
 | Created   | 2026-11-23                                                   |
 | Status    | Final — all Open Questions answered. Later changes are recorded in the change history |
 | Target    | virtio-gpu 2D framebuffer driver (kext) for macOS guests on OSX-KVM |
@@ -31,6 +31,7 @@ English | [한국어](REQUIREMENT.md)
 | 1.3  | 2026-11-25 | ENHANCE | **NFR-003 changed** (user approval "Change to reboot"): `kmutil unload` while the display is in use leaves the VM stopped in a panic state (WI-5.003). Replaced "unload then reload" with "replace by rebooting" |
 | 1.4  | 2026-11-25 | ENHANCE | **REQ-062 changed** (user approval: "change the requirement wording and use the card name 'Virtio GPU'" (요구사항 문구 변경하고, 카드이름 'Virtio GPU' 사용)): `SPDisplaysReporter` contains only the string "No Kext Loaded" as a value of "Kernel Extension Info", and appears to show that line only when the framebuffer is IONDRV, so the driver name cannot be displayed. Changed to "No Kext Loaded" disappearing and the GPU name being shown |
 | 1.5  | 2026-11-30 | ENHANCE | **Venus/Vulkan added as an optional feature** (user approval: "approve the recommended options" (권장안 승인), Q-14 to 17 all A): supplemented §4.1·4.2, REQ-007·010·024·027·074, NFR-007, HST-001 and Q-12; added REQ-080 to 088, NFR-014 to 017, HST-007, AC-10 to 13, R-10 to 15, P7·P8 and Q-14 to 17. The default behavior (`vvideo_3d` off) and SIP 0x201 do not change. The design is in VENUS-DESIGN.en.md |
+| 1.6  | 2026-12-15 | ENHANCE | **0.9.4: more macOS versions and 2D improvements brought in** (user instruction "ventura, sonoma, sequoia, tahoe 지원"): Q-05 changed to C (13 and later, tested builds) and NFR-008 changed. 2D improvements from OSX-VirtioMETAL brought in: added REQ-089 (agent name), REQ-090 (settings pane), REQ-091 (boot screen) |
 
 ### 1.2 Terms
 
@@ -171,7 +172,7 @@ Separately from driver development, raising the GOP resolution with OpenCore `UE
 
 ### 4.1 In-Scope
 
-- IOKit kext for macOS 15 (Sequoia) x86_64 guests (C++, `Kernel.framework`)
+- IOKit kext for macOS 13 to 26 x86_64 guests (C++, `Kernel.framework`, v1.6; macOS 15 only through v1.5)
 - QEMU `virtio-vga` device (`1af4:1050`, class `0x030000`). As compatibility targets, `virtio-gpu-pci` (class `0x038000`) and `virtio-vga-gl` (same ID, works only through the 2D path without using 3D features — REQ-007)
 - virtio 1.x modern PCI transport layer (own implementation on the guest side)
 - virtio-gpu **2D** command set, EDID, hardware cursor
@@ -302,6 +303,9 @@ Priorities use MoSCoW (M=Must, S=Should, C=Could, W=Won't this time).
 | REQ-086 | Contexts, resources and mappings are all reclaimed on process exit and device reset. The 2D screen is restored | M |
 | REQ-087 | Mesa Venus is built on macOS and runs `vulkaninfo` and offscreen rendering | S |
 | REQ-088 | Status properties are published (negotiated or not, context and blob counts, window usage, submission, completion and error counts) | S |
+| REQ-089 | (v1.6) The window-resize agent is installed as the app bundle "VirtioVGA Dynamic Resize" so that Login Items show that name. The `vvresize` executable of 0.9.3 and earlier is removed on install | S |
+| REQ-090 | (v1.6) A VirtioVGA pane in System Settings: pane (installed package), driver and helper kext versions, interrupt mode, macOS build, agent status, license. No switches, because there is nothing to change | S |
+| REQ-091 | (v1.6) Boot screen: the first scanout opens black, and the first SET_SCANOUT is deferred until the login window so that the boot logo stays (boot-arg `vvideo_boot_hold=<ms>`, 0 turns it off) | S |
 
 ## 6. Non-functional requirements
 
@@ -314,7 +318,7 @@ Priorities use MoSCoW (M=Must, S=Should, C=Could, W=Won't this time).
 | NFR-005 | Performance | Perceived latency when moving the mouse or dragging windows is no worse than now (IONDRV). Compared by recording |
 | NFR-006 | Security | Range-check every value given by the host (response length, `num_scanouts` ≤ 16, EDID length ≤ 1024, resolution upper limit) |
 | NFR-007 | Security | Do not create a user client. If one must be created, design entitlement checks and input validation together with it. One is created only with `vvideo_3d=1`, following NFR-014 (v1.5) |
-| NFR-008 | Compatibility | Target macOS 15.x, test baseline 15.8.3 (24H241). macOS 14 and earlier are not supported (Q-05 finalized) |
+| NFR-008 | Compatibility | (v1.6) Target macOS 13.7.8 `22H730`, 14.8.9 `23J631`, 15.8.3 `24H241`, 15.8.4 `24H326`, 26.7.3 `25G342`, 26.7.4 `25G429` x86_64. Polling instead of MSI-X on 13 and 14. Deployment target 13.0 (`scripts/macos-target.sh`). 15.x only through v1.5 (Q-05) |
 | NFR-009 | Compatibility | No conflict while Lilu/WhateverGreen are loaded. Check whether WhateverGreen touches this device |
 | NFR-010 | Maintainability | Logic without kernel dependencies (mode calculation, EDID parsing, tile comparison, virtqueue index calculation) is verified with user-space unit tests |
 | NFR-011 | Maintainability | No magic numbers. virtio/virtio-gpu constants are collected in headers with the specification section numbers as comments |
@@ -483,7 +487,7 @@ Answer format example: `Q-01: A`, `Q-03: recommended` (`Q-03: 권장안`). Per t
 | Q-02 | Final | What maximum resolution should be supported?                                            | A) 1920×1200 B) 2560×1600 C) 3840×2160                                                         | B. About 16 MiB per buffer, so the memory burden is small, and HiDPI 1280×800 can be supported |
 | Q-03 | Final | What is the default size of the framebuffer memory pool (= reported VRAM)?              | A) current mode size only B) 64 MiB C) 128 MiB D) 256 MiB                                       | C. Two buffers of the maximum mode + headroom. 128 MiB wired out of 32 GiB of memory is a small burden |
 | Q-04 | Final | Host launch information: device options in the OSX-KVM launch script, QEMU version, display backend (GTK/SPICE/VNC), whether VM sleep is used | Share the launch script contents | Received: QEMU 10.0.13, `-device` list (§8.1), `virtio-vga` defaults (§8.1.1), GTK backend (§8.1.2), sleep not used and login screen after some time (§8.1.3) |
-| Q-05 | Final | Should macOS 14 and earlier also be supported?                                          | A) 15 only B) 14 and 15 C) 13 and later                                                         | A. The current VM is 15 and there is one test environment. Extend when needed |
+| Q-05 | Final | Should macOS 14 and earlier also be supported?                                          | A) 15 only B) 14 and 15 C) 13 and later                                                         | A. The current VM is 15 and there is one test environment. Extend when needed **Changed (v1.6, 2026-12-15, user instruction): C.** Tested builds of 13, 14, 15 and 26 (NFR-008) |
 | Q-06 | Final | What is the distribution scope?                                                          | A) personal use B) public on GitHub (build artifacts, unsigned, assumes OC injection) C) public with Apple kext signing | Start with A, consider B after stabilization. C requires an Apple kext signing certificate |
 | Q-07 | Final | Implement the virtio transport layer ourselves, or attach to Apple `AppleVirtIOTransport`? | A) own implementation (public API only) B) use Apple private API                              | A. The private API has no headers and may break with updates |
 | Q-08 | Answered | What exactly does "the wallpaper and so on are not displayed correctly" look like? | black background / does not change / no blur·transparency effects / corruption, etc. | Answered with the user capture and report. A photo was set but a solid color is shown, a 16 px border when a solid color is shown, opaque menu bar and Dock (§2.5) |

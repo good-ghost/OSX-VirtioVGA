@@ -2,7 +2,7 @@
 
 English | [한국어](INSTALL.md)
 
-Target environment: OSX-KVM guest macOS 15.x (verified: 15.8.3 `24H241`), OpenCore 1.0.6, EFI partition `disk0s1`, QEMU `-device virtio-vga`.
+Target environment: OSX-KVM guest macOS 13.7.8 `22H730`, 14.8.9 `23J631`, 15.8.3 `24H241`, 15.8.4 `24H326`, 26.7.3 `25G342`, 26.7.4 `25G429` (from 0.9.4; 15.x only through 0.9.3), OpenCore 1.0.6 and 1.0.8, EFI partition `disk0s1`, QEMU `-device virtio-vga`.
 Rewritten as of 2026-11-25 (WI-5.009). When the configuration changes, this document is updated as well.
 
 The kext runs in the kernel. Do the preparation in §1 first every time you install or update.
@@ -15,7 +15,7 @@ The kext runs in the kernel. Do the preparation in §1 first every time you inst
 | --------- | ---- | --------- | ---- |
 | `VirtioVGA.kext` (main driver) | `/Library/Extensions` | Auxiliary kernel collection (`kmutil load -z -p`, then reboot) | virtio-gpu device initialization, `IOFramebuffer`, screen transfer, cursor, EDID |
 | `VirtioVGANdrvBlocker.kext` (helper) | `EFI/OC/Kexts` | OpenCore injection (Boot KC) | Adds `AAPL,iokit-ignore-ndrv` to the GPU PCI device early in boot so that IONDRV does not attach |
-| `vvresize` | pkg: `/Library/Application Support/VirtioVGA` + `/Library/LaunchAgents`, development: `~/Library/Application Support/VirtioVGA` (`scripts/vvresize-agent.sh install`) | Starts at login | Completes the automatic host window-size switching (§5.4). Keep only one of the two |
+| Agent `VirtioVGA Dynamic Resize` (`vvresize` through 0.9.3) | pkg: `/Library/Application Support/VirtioVGA/VirtioVGA Dynamic Resize.app` + `/Library/LaunchAgents`, development: `~/Library/Application Support/VirtioVGA` (`scripts/vvresize-agent.sh install`) | Starts at login | Completes the automatic host window-size switching (§5.4). Keep only one of the two |
 | Tools (pkg) | `/Library/Application Support/VirtioVGA` | — | `opencore-setup.sh` (OpenCore setup), `uninstall.sh` (removal), `vvstat` (status query) |
 
 - Why the main driver is not injected through OpenCore: a kext that uses IOGraphicsFamily symbols does not load through OpenCore injection (T-04).
@@ -155,7 +155,7 @@ scripts/vvctl.sh dirty 1
 When you resize the QEMU window on the host, the guest resolution changes to that size. It consists of two parts: the driver and the agent.
 
 1. Driver: when it receives a window-size event, it adds that size as a dynamic mode (ID 100), and when events stop for 600 ms it notifies IOGraphics of a connection change. WindowServer rereads the mode list and switches to ID 100, the EDID preferred resolution (= the window size).
-2. Agent (`vvresize`): WindowServer then returns to the mode saved in the display settings. If the saved mode is a standard mode (for example 1920×1080 chosen in System Settings), the agent switches back to ID 100 and saves it in the settings. Once saved, subsequent changes are made by WindowServer alone.
+2. Agent (`VirtioVGA Dynamic Resize`; `vvresize` through 0.9.3): WindowServer then returns to the mode saved in the display settings. If the saved mode is a standard mode (for example 1920×1080 chosen in System Settings), the agent switches back to ID 100 and saves it in the settings. Once saved, subsequent changes are made by WindowServer alone.
 
 Install, check, remove (no sudo needed, log `~/Library/Logs/vvresize.log`):
 
@@ -251,6 +251,7 @@ Even if the screen freezes, the Claude desktop session keeps running inside the 
 | Unloading at runtime | Not supported. Running `kmutil unload` while the driver is in charge of the screen leaves the VM stopped in a panic state (WI-5.003) |
 | System sleep | A setting that disables it (`pmset -a sleep 0`) is recommended. A QEMU VM does not wake from S3 on key input. Going to sleep works without a panic, but waking could not be tested (WI-4.003) |
 | Display sleep | Supported. During sleep the host window shows "Display output is not active." and it returns on key input (WI-4.002) |
+| Agent does not start on 26 | On the 26.7.4 test VM the window-resize agent (VirtioVGA Dynamic Resize) did not start at login (the settings pane shows "Not running"). `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize` starts it. The cause is not known yet (0.9.4) |
 | Metal and transparency effects | Not available. As a 2D framebuffer driver, no Metal device is created. Metal wallpapers such as Sequoia are replaced with a solid color, and the menu bar and Dock are opaque (Q-12, WI-5.007) |
 | Recording | Guest `screencapture -V` fails. Record the screen on the host |
 | Window minimize animation | At 2560×1600 HiDPI, minimize (Genie) takes 3–10 seconds and looks choppy. This is because there is no Metal, so WindowServer draws with the CPU. At 1280×800 1:1 it takes 1–3 seconds, similar to IONDRV. Workaround: a 1:1 mode or the Dock minimize effect "Scale" |

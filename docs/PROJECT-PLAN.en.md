@@ -371,7 +371,7 @@ Brings in the 2D improvements made by [OSX-VirtioMETAL](https://github.com/good-
 | [X]    | WI-9.002  | Rename the window-resize agent ("VirtioVGA Dynamic Resize") | 0.5 |
 | [X]    | WI-9.003  | System Settings pane (status and license) | 1 |
 | [X]    | WI-9.004  | Support for macOS 13, 14, 15 and 26 and the new VM install flow | 1.5 |
-| [ ]    | WI-9.005  | Release 0.9.4 (with binaries) | 0.5 |
+| [X]    | WI-9.005  | Release 0.9.4 (with binaries) | 0.5 |
 
 - WI-9.001
   - [X] The boot screen changes (black first scanout, deferred first SET_SCANOUT, ending the hold on a same-resolution mode set), polling fallback when MSI-X fails on 13 and 14 with 1 ms polling while there is work, and deployment target 13.0 are brought in, and build and unit tests pass (REQ-091, NFR-008) — 2026-12-15. The six 2D commits from OSX-VirtioMETAL applied without conflicts (the rest are Metal only and were left out). Build OK, 160 unit tests with 0 failures. Polling confirmed on 13 and 14
@@ -382,7 +382,7 @@ Brings in the 2D improvements made by [OSX-VirtioMETAL](https://github.com/good-
 - WI-9.004
   - [X] On 13, 14, 15 (15.8.3, 15.8.4) and 26 (26.7.3, 26.7.4), after installing the pkg, OpenCore setup and a restart the driver loads, mode switches and display sleep work, and removal works (NFR-008) — 2026-12-15. On 13.7.8, 14.8.9, 15.8.4 and 26.7.4 under `-snapshot`: remove the previous driver → install the pkg → `opencore-setup.sh` → restart: both kexts 0.9.4, polling on 13 and 14 and MSI-X on 15 and 26, 10 mode switches with 0 failures, display sleep and wake, no kext, pane or agent left after removal, 0 new panics. 15.8.3 was left out of this test by user instruction (dev VM), and the 26.7.3 VM was merged into 26.7.4, so neither was tested with this package (the same kext code was tested in OSX-VirtioMETAL 0.16.0)
 - WI-9.005
-  - [ ] The 0.9.4 pkg and sha256 are on the GitHub release, and `main` and `v0.9.4` exist
+  - [X] The 0.9.4 pkg and sha256 are on the GitHub release, and `main` and `v0.9.4` exist — 2026-12-15. The pkg and sha256 rebuilt from the tag are attached to the release 'VirtioVGA 0.9.4' (user: "전부 진행"); notes are packaging/RELEASE-NOTES-0.9.4.md
 
 ## 5. Requirements traceability
 

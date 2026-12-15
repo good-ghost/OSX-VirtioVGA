@@ -1,0 +1,27 @@
+/* VirtioVGA settings pane (WI-9.003) */
+"title" = "VirtioVGA";
+"subtitle" = "virtio-gpu display driver for macOS VMs";
+"status.pane" = "Settings pane:";
+"status.driver" = "Driver (VirtioVGA.kext):";
+"status.helper" = "Helper kext (OpenCore):";
+"status.irq" = "Interrupts:";
+"status.os" = "macOS:";
+"status.agent" = "Automatic window resizing:";
+"value.notloaded" = "Not loaded";
+"value.none" = "Unknown";
+"irq.msix" = "MSI-X";
+"irq.poll" = "Polling (macOS 13 and 14)";
+"agent.running" = "Running";
+"agent.stopped" = "Not running";
+"notice.notloaded" = "The driver is not loaded. Check that you ran opencore-setup.sh after installing the package and restarted.";
+"notice.nohelper" = "The OpenCore helper kext is not loaded. Run opencore-setup.sh and restart.";
+"notice.mismatch" = "The driver (%@) and helper kext (%@) versions differ. Run opencore-setup.sh again and restart.";
+"button.refresh" = "Refresh";
+"button.licenses" = "Licenses…";
+"button.close" = "Close";
+"help.heading" = "Details";
+"help.text" = "What this driver is\nIt uses virtio-gpu (virtio-vga) as the display device in macOS guests on OSX-KVM (QEMU/KVM). It supports resolution changes, HiDPI, automatic window resizing, a hardware cursor and display sleep.\n\nSupported macOS (x86_64)\n13.7.8 Ventura, 14.8.9 Sonoma, 15.8.3 and 15.8.4 Sequoia, 26.7.3 and 26.7.4 Tahoe. On 13 and 14 MSI-X is not available, so the driver uses polling.\n\nAutomatic window resizing\nAn agent (VirtioVGA Dynamic Resize) that changes the resolution to fit the QEMU window starts at login. You can turn it off in System Settings > General > Login Items.\n\nRemoval\nRun sudo \"/Library/Application Support/VirtioVGA/uninstall.sh\" in Terminal and restart.\n\nSee docs/INSTALL.en.md in the repository for details.";
+"licenses.title" = "License";
+"licenses.text" = "VirtioVGA is MIT licensed. The package contains only this project's code. Apple and macOS are trademarks of Apple Inc. This project is not affiliated with Apple.";
+"licenses.missing" = "The license file is missing from the pane. Please reinstall the VirtioVGA package.";
+"notice.pending" = "The installed package (%@) and the loaded driver (%@) have different versions. Please restart. If it stays the same after restarting, run opencore-setup.sh again and restart.";

@@ -251,7 +251,7 @@ sudo shutdown -r now
 | 실행 중 언로드 | 지원하지 않습니다. 화면을 맡은 동안 `kmutil unload`를 하면 VM이 패닉 상태로 멈춥니다 (WI-5.003) |
 | 시스템 잠자기 | 사용하지 않는 설정(`pmset -a sleep 0`)을 권합니다. QEMU VM은 S3에서 키 입력으로 깨어나지 않습니다. 잠들기는 패닉 없이 되지만 깨어나기는 시험하지 못했습니다 (WI-4.003) |
 | 디스플레이 잠자기 | 지원. 잠자기 동안 호스트 창에 "Display output is not active."가 보이고 키 입력으로 돌아옵니다 (WI-4.002) |
-| 26에서 에이전트가 시작되지 않음 | 26.7.4 시험 VM에서 로그인할 때 창 크기 에이전트(VirtioVGA Dynamic Resize)가 시작되지 않았습니다(설정 패널에 "실행 중이 아님"). `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize`로 시작할 수 있습니다. 원인은 아직 모릅니다(0.9.4) |
+| 26에서 에이전트가 늦게 시작함 | macOS 26은 로그인 뒤 첫 키보드·마우스 입력이 있을 때까지 로그인 세션을 "요청이 있을 때만 실행" 모드로 두고 로그인 항목(Apple의 일부 에이전트 포함)을 미룹니다. 그래서 창 크기 에이전트(VirtioVGA Dynamic Resize)는 첫 입력 뒤에 시작합니다. 입력이 없는 VM에서는 `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize`로 시작할 수 있습니다(0.9.4에서 확인) |
 | Metal·투명 효과 | 없습니다. 2D 프레임버퍼 드라이버라 Metal 장치가 생기지 않습니다. Sequoia 같은 Metal 배경은 단색으로 대체되고 메뉴 막대·Dock은 불투명합니다 (Q-12, WI-5.007) |
 | 녹화 | 게스트 `screencapture -V`가 실패합니다. 화면 녹화는 호스트에서 합니다 |
 | 창 최소화 애니메이션 | 2560×1600 HiDPI에서 최소화(Genie)가 3~10초 걸리고 끊겨 보입니다. Metal이 없어 WindowServer가 CPU로 그리기 때문입니다. 1280×800 1:1에서는 IONDRV와 비슷한 1~3초. 우회: 1:1 모드 또는 Dock 최소화 효과 "크기 조절" |

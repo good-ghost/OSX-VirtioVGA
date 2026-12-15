@@ -376,7 +376,7 @@ VirtioVGA 0.9.3에서 갈라진 [OSX-VirtioMETAL](https://github.com/good-ghost/
 - WI-9.001
   - [X] 부팅 화면(검은 첫 scanout, 첫 SET_SCANOUT 미루기, 같은 해상도 모드 설정 때 유지 끝냄), 13·14의 MSI-X 실패 때 폴링 대체와 일이 있는 동안 1 ms 폴링, 배포 대상 13.0을 가져오고 빌드·단위 테스트가 통과합니다 (REQ-091, NFR-008) — 2026-12-15. OSX-VirtioMETAL의 2D 커밋 6건을 충돌 없이 적용(나머지는 Metal 전용이라 제외). 빌드 성공, 단위 테스트 160 실패 0. 13·14 폴링 확인
 - WI-9.002
-  - [X] 에이전트가 앱 번들 "VirtioVGA Dynamic Resize"로 설치되어 실행되고, 0.9.3의 `vvresize`는 지워집니다 (REQ-089) — 2026-12-15. 13·14·15.8.4에서 앱 번들로 실행 확인. 26.7.4 시험 VM에서는 로그인 때 시작되지 않음(`launchctl kickstart`로는 시작, OSX-VirtioMETAL 0.16.0도 같음, 원인 미확인, 알려진 문제로 기록)
+  - [X] 에이전트가 앱 번들 "VirtioVGA Dynamic Resize"로 설치되어 실행되고, 0.9.3의 `vvresize`는 지워집니다 (REQ-089) — 2026-12-15. 13·14·15.8.4에서 앱 번들로 실행 확인. 26.7.4에서는 로그인 뒤 첫 키보드·마우스 입력이 있어야 시작함: 그때까지 launchd가 GUI 영역을 on-demand-only mode로 두고 RunAtLoad 실행을 미룸(Apple의 TextInputMenuAgent·AirPlayUIAgent 등도 같음). QEMU `sendkey`·`mouse_move` 뒤 바로 실행됨. 13·14·15는 입력 없이도 곧 풀림
 - WI-9.003
   - [X] 패널이 패널·드라이버·보조 kext 버전, 인터럽트 방식, macOS, 에이전트 상태를 보이고 라이선스 창이 열리며, 한·영과 라이트·다크에서 배치가 맞습니다 (REQ-090) — 2026-12-15. `tests/prefpane/render.m`으로 여백 20·값 열 위치 확인(한·영 × 라이트·다크). 설치한 13·26에서 패널·드라이버·보조 kext 0.9.4, 폴링/MSI-X, 에이전트 상태가 맞게 보임
 - WI-9.004

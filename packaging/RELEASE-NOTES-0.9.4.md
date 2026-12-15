@@ -23,7 +23,7 @@ QEMU 10.0.13, OpenCore 1.0.8, Lilu 1.7.2, VirtualSMC 1.3.8, WhateverGreen 1.7.1.
 - If OpenCore loads `VirtualSMC`, remove QEMU's `-device isa-applesmc`; using both makes shutdown and restart hang sometimes (seen on 14 and 26).
 - Keep system sleep off; the VM does not wake from system sleep (S3). Display sleep works.
 - On 14, running `pkgutil` right after removing the driver sometimes makes the macOS kernel panic on the first boot. It is normal after the restart.
-- On 26.7.4 the window-resize agent did not start at login in our test VM (the settings pane shows "Not running"); `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize` starts it. The same happens with OSX-VirtioMETAL 0.16.0; the cause is not known yet.
+- On macOS 26 the window-resize agent starts only after the first keyboard or mouse input following login. Until then macOS keeps the login session in on-demand-only mode and holds back login items, including some of Apple's own agents. With automatic login and no input (for example a headless VM) it does not start; `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize` starts it.
 - No Metal; transparency effects and Metal wallpapers do not appear. One monitor only.
 
 ### Install / upgrade
@@ -58,7 +58,7 @@ QEMU 10.0.13, OpenCore 1.0.8, Lilu 1.7.2, VirtualSMC 1.3.8, WhateverGreen 1.7.1.
 - OpenCore가 `VirtualSMC`를 넣으면 QEMU의 `-device isa-applesmc`는 빼 주세요. 둘을 함께 쓰면 종료·재시작이 가끔 멈춥니다(14·26에서 확인).
 - 시스템 잠자기는 꺼 두세요. 시스템 잠자기(S3)에서 깨어나지 못합니다. 디스플레이 잠자기는 됩니다.
 - 14에서 드라이버를 제거한 직후 첫 부팅에 `pkgutil`을 실행하면 macOS 커널이 패닉으로 재시작할 때가 있습니다. 재시작한 뒤에는 정상입니다.
-- 26.7.4 시험 VM에서는 로그인할 때 창 크기 에이전트가 시작되지 않았습니다(설정 패널에 "실행 중이 아님"). `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize`로 시작할 수 있습니다. OSX-VirtioMETAL 0.16.0에서도 같으며 원인은 아직 모릅니다.
+- macOS 26에서는 창 크기 에이전트가 로그인 뒤 첫 키보드·마우스 입력이 있어야 시작합니다. 그때까지 macOS가 로그인 세션을 "요청이 있을 때만 실행" 모드로 두고 Apple의 일부 에이전트를 포함한 로그인 항목을 미루기 때문입니다. 자동 로그인 뒤 입력이 없으면(창 없이 돌리는 VM 등) 시작하지 않으며, `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize`로 시작할 수 있습니다.
 - Metal은 없습니다. 투명 효과와 Metal 배경은 나오지 않습니다. 모니터는 하나만 지원합니다.
 
 ### 설치 / 업그레이드

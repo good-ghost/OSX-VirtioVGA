@@ -5,9 +5,10 @@
 set -eu
 readonly ROOT=${0:A:h:h}
 readonly LABEL=local.virtiovga.vvresize
-readonly SRC="$ROOT/tools/vvresize.swift"
 readonly INSTALL_DIR="$HOME/Library/Application Support/VirtioVGA"
-readonly BIN="$INSTALL_DIR/vvresize"
+readonly APP="$INSTALL_DIR/VirtioVGA Dynamic Resize.app"
+readonly BIN="$APP/Contents/MacOS/VirtioVGA Dynamic Resize"
+readonly BUNDLE_ID=local.virtiovga.vvresize  # packaging/resources/vvresize-Info.plist와 같음
 readonly PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 readonly LOG="$HOME/Library/Logs/vvresize.log"
 readonly DOMAIN="gui/$(id -u)"
@@ -18,7 +19,9 @@ unload() {
 
 install_agent() {
     mkdir -p "$INSTALL_DIR" "${PLIST:h}" "${LOG:h}"
-    swiftc -O -o "$BIN" "$SRC"
+    # 로그인 항목에 "VirtioVGA Dynamic Resize"로 보이게 앱 번들로 만든다(WI-9.002)
+    "$ROOT/packaging/build-vvresize-app.sh" "$INSTALL_DIR"
+    rm -f "$INSTALL_DIR/vvresize"  # 0.9.3까지의 실행 파일
     cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +32,10 @@ install_agent() {
 	<key>ProgramArguments</key>
 	<array>
 		<string>$BIN</string>
+	</array>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>$BUNDLE_ID</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -53,7 +60,8 @@ case ${1:-} in
     install) install_agent ;;
     uninstall)
         unload
-        rm -f "$PLIST" "$BIN"
+        rm -f "$PLIST" "$INSTALL_DIR/vvresize"
+        rm -rf "$APP"
         print "removed $LABEL (log kept: $LOG)"
         ;;
     status)

@@ -17,6 +17,7 @@
 #include <pexpert/pexpert.h>
 
 #include "VVDmaBuffer.hpp"
+#include "vv/BootHold.hpp"
 #include "VirtioPciTransport.hpp"
 #include "VVLog.hpp"
 
@@ -30,12 +31,34 @@ constexpr uint32_t kResourceRetryMs = 1000;
 constexpr uint32_t kPausedPollMs = 50;
 // 속성 갱신 간격. 매 전송마다 setProperty를 부르지 않도록 약 1초에 한 번만 갱신한다.
 constexpr uint32_t kPublishIntervalMs = 1000;
-// 부트 화면 복사 조건: 펌웨어 화면이 32bpp일 때만 그대로 복사할 수 있다.
-constexpr unsigned long kBootScreenDepth = 32;
 constexpr uint32_t kScanoutId = 0;
 // stopScanout에서 전송 루프가 끝나기를 기다리는 한도.
 constexpr uint32_t kFlushLoopDrainMs = 3000;
 constexpr uint32_t kDrainPollMs = 1;
+// 첫 SET_SCANOUT을 미루는 제한 시간과 끝내는 방법은 vv/BootHold.hpp(OSX-VirtioMETAL WI-27.006·28.001, REQ-035). 보통은 로그인 창 전
+// WindowServer의 첫 모드 설정이 먼저 끝낸다(약 3초).
+// VGA 메모리에 비추는 간격. 화면 전체(1280x800이면 4 MB)를 복사하므로 전송 주기마다 하지 않는다. 진행 막대가
+// 끊겨 보이지 않을 정도면 된다.
+constexpr uint32_t kBootHoldMirrorMs = 50;
+// 펌웨어(OVMF GOP) 화면과 우리 프레임버퍼가 같은 형식일 때만 비출 수 있다.
+constexpr unsigned long kBootScreenDepth = 32;
+// 호스트의 VGA 표시는 픽셀의 4번째 바이트(X)를 파랑으로 읽는다(OSX-VirtioMETAL WI-27.006 녹화: X=0xFF인 검정은 파랑, X를 0으로 지운
+// 흰색은 노랑으로 보임). 부팅 화면은 회색뿐이므로 X에 파랑 바이트를 넣어 비추면 검정·회색·흰색이 그대로 보인다.
+constexpr uint32_t kBootHoldColorMask = 0x00FFFFFFu;
+constexpr uint32_t kBootHoldBlueShift = 24;
+constexpr uint32_t kBootHoldBlueMask = 0xFFu;
+
+uint32_t bootHoldPixel(uint32_t pixel)
+{
+    return (pixel & kBootHoldColorMask) | ((pixel & kBootHoldBlueMask) << kBootHoldBlueShift);
+}
+
+uint32_t bootHoldMsFromBootArgs()
+{
+    int value = 0;
+    const bool hasValue = PE_parse_boot_argn(vv::kBootHoldBootArg, &value, sizeof(value));
+    return vv::bootHoldMsFromBootArg(hasValue, value);
+}
 } // namespace
 
 bool VirtioGpuDevice::isReadyForFramebuffer() const
@@ -125,44 +148,132 @@ void VirtioGpuDevice::tearDownScanoutResource(bool disableScanout)
     mScanoutResourceId = 0;
 }
 
-void VirtioGpuDevice::copyBootScreen()
+void VirtioGpuDevice::clearFirstScanout()
 {
-    // 펌웨어(OVMF GOP)가 그린 화면이 우리 프레임버퍼와 같은 크기·형식일 때만 복사한다. 아니면 검은 화면에서 시작한다.
+    // 첫 scanout은 검은 화면으로 연다(OSX-VirtioMETAL WI-26.002, OSX-VirtioMETAL REQ-035 v4.9). 예전에는 펌웨어(OVMF GOP) 화면을 복사해 부트 로고를
+    // 이어 보였지만, 첫 SET_SCANOUT 직후 호스트(QEMU virtio-vga-gl, GTK GL 표시)가 약 0.7초 동안 그 내용을 다른 색으로
+    // 보여 주는 결함이 있어(OSX-VirtioMETAL MA-99·100) 로고 뒤 빨간 사각형이 보였다. 검은 화면은 그 동안에도 검게 보인다.
+    const vv::display::Mode mode = mFramebufferMode;
+    bzero(mFramebuffer->cpuAddress(), static_cast<size_t>(vv::display::framebufferBytes(mode)));
+    setProperty("VVBootScreen", "cleared");
+    VV_LOG_INFO("gpu: first scanout starts black (%ux%u)", mode.width, mode.height);
+}
+
+bool VirtioGpuDevice::beginBootHold()
+{
+    const uint32_t holdMs = bootHoldMsFromBootArgs();
+    if (holdMs == 0) {
+        return false;
+    }
+    const vv::display::Mode mode = mFramebufferMode;
+    const uint32_t rowBytes = vv::display::rowBytes(mode);
     PE_Video boot{};
-    const char *result = "skipped:no-console-info";
+    const char *result = nullptr;
     IOPlatformExpert *platform = getPlatform();
-    if (platform != nullptr && platform->getConsoleInfo(&boot) == kIOReturnSuccess && boot.v_baseAddr != 0) {
-        const vv::display::Mode mode = mFramebufferMode;
-        const uint32_t rowBytes = vv::display::rowBytes(mode);
-        if (boot.v_width != mode.width || boot.v_height != mode.height || boot.v_depth != kBootScreenDepth ||
-            boot.v_rowBytes < rowBytes) {
-            result = "skipped:mode-mismatch";
+    if (platform == nullptr || platform->getConsoleInfo(&boot) != kIOReturnSuccess || boot.v_baseAddr == 0) {
+        result = "skipped:no-console-info";
+    } else if (boot.v_width != mode.width || boot.v_height != mode.height || boot.v_depth != kBootScreenDepth ||
+               boot.v_rowBytes < rowBytes) {
+        result = "skipped:mode-mismatch";
+    } else {
+        const IOByteCount length = boot.v_rowBytes * boot.v_height;
+        IOMemoryDescriptor *source = IOMemoryDescriptor::withPhysicalAddress(
+            static_cast<IOPhysicalAddress>(boot.v_baseAddr), length, kIODirectionInOut);
+        IOMemoryMap *map = source != nullptr
+                               ? source->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapWriteCombineCache)
+                               : nullptr;
+        if (source != nullptr) {
+            source->release();  // 매핑이 기술자를 붙잡고 있다
+        }
+        if (map == nullptr) {
+            result = "failed:map";
         } else {
-            const IOByteCount length = boot.v_rowBytes * boot.v_height;
-            IOMemoryDescriptor *source =
-                IOMemoryDescriptor::withPhysicalAddress(static_cast<IOPhysicalAddress>(boot.v_baseAddr), length, kIODirectionIn);
-            IOMemoryMap *map = source != nullptr ? source->map() : nullptr;
-            if (map == nullptr) {
-                result = "failed:map";
-            } else {
-                const auto *src = reinterpret_cast<const uint8_t *>(map->getVirtualAddress());
-                auto *dst = static_cast<uint8_t *>(mFramebuffer->cpuAddress());
-                for (uint32_t y = 0; y < mode.height; ++y) {
-                    bcopy(src + y * boot.v_rowBytes, dst + y * rowBytes, rowBytes);
-                }
-                result = "copied";
-                map->release();
+            // 커널 콘솔은 이제 우리 프레임버퍼에 진행 막대만 그린다. 로고가 지워지지 않게 펌웨어 화면을 먼저 가져온다.
+            const auto *src = reinterpret_cast<const uint8_t *>(map->getVirtualAddress());
+            auto *dst = static_cast<uint8_t *>(mFramebuffer->cpuAddress());
+            for (uint32_t y = 0; y < mode.height; ++y) {
+                bcopy(src + y * boot.v_rowBytes, dst + y * rowBytes, rowBytes);
             }
-            if (source != nullptr) {
-                source->release();
-            }
+            mBootHoldMap = map;
+            mBootHoldRowBytes = static_cast<uint32_t>(boot.v_rowBytes);
+            mBootHoldRemainingMs = holdMs;
+            mBootHoldHeldMs = 0;
+            mBootHoldSinceMirrorMs = 0;
+            mBootHoldMirrors = 0;
         }
     }
     char summary[kSummaryBytes];
-    snprintf(summary, sizeof(summary), "%s boot=%lux%lu@%lu rowBytes=%lu", result, boot.v_width, boot.v_height,
-             boot.v_depth, boot.v_rowBytes);
-    setProperty("VVBootScreenCopy", summary);
-    VV_LOG_INFO("gpu: boot screen %s", summary);
+    snprintf(summary, sizeof(summary), "%s boot=%lux%lu@%lu rowBytes=%lu limit=%u", result != nullptr ? result : "holding",
+             boot.v_width, boot.v_height, boot.v_depth, boot.v_rowBytes, holdMs);
+    setProperty("VVBootScreen", summary);
+    VV_LOG_INFO("gpu: boot hold %s", summary);
+    return mBootHoldMap != nullptr;
+}
+
+void VirtioGpuDevice::endBootHold(vv::BootHoldEnd end)
+{
+    if (mBootHoldMap == nullptr) {
+        return;
+    }
+    mBootHoldMap->release();
+    mBootHoldMap = nullptr;
+    if (vv::bootHoldEndClearsFramebuffer(end)) {
+        // 전환 순간(호스트 결함 0.7초)은 검게 보이게 한다. 지금 화면을 그대로 두면 OSX-VirtioMETAL MA-99의 빨간 사각형이 다시 나온다.
+        bzero(mFramebuffer->cpuAddress(), static_cast<size_t>(vv::display::framebufferBytes(mFramebufferMode)));
+    }
+    char summary[kSummaryBytes];
+    snprintf(summary, sizeof(summary), "held %ums mirrors=%u end=%s", mBootHoldHeldMs, mBootHoldMirrors,
+             vv::bootHoldEndName(end));
+    setProperty("VVBootScreen", summary);
+    VV_LOG_INFO("gpu: boot hold %s", summary);
+}
+
+bool VirtioGpuDevice::continueBootHold(uint32_t elapsedMs)
+{
+    if (mBootHoldRemainingMs <= elapsedMs) {
+        endBootHold(vv::BootHoldEnd::Timeout);
+        return false;
+    }
+    mBootHoldRemainingMs -= elapsedMs;
+    mBootHoldHeldMs += elapsedMs;
+    mBootHoldSinceMirrorMs += elapsedMs;
+    if (mBootHoldSinceMirrorMs >= kBootHoldMirrorMs) {
+        mBootHoldSinceMirrorMs = 0;
+        const vv::display::Mode mode = mFramebufferMode;
+        const uint32_t rowBytes = vv::display::rowBytes(mode);
+        const auto *src = static_cast<const uint8_t *>(mFramebuffer->cpuAddress());
+        auto *dst = reinterpret_cast<uint8_t *>(mBootHoldMap->getVirtualAddress());
+        for (uint32_t y = 0; y < mode.height; ++y) {
+            const auto *srcRow = reinterpret_cast<const uint32_t *>(src + y * rowBytes);
+            auto *dstRow = reinterpret_cast<uint32_t *>(dst + y * mBootHoldRowBytes);
+            for (uint32_t x = 0; x < mode.width; ++x) {
+                dstRow[x] = bootHoldPixel(srcRow[x]);
+            }
+        }
+        ++mBootHoldMirrors;
+    }
+    return true;
+}
+
+void VirtioGpuDevice::endBootHoldForModeSet()
+{
+    // 전송 루프가 비춤(continueBootHold)을 하는 중일 수 있으니 루프를 멈춘 뒤 끝낸다(다른 해상도의 changeMode와 같은 순서).
+    // 유지 중에는 scanout resource가 아직 없으므로, 루프를 다시 돌리면 바로 resource를 만들고 SET_SCANOUT한다.
+    const bool wasRunning = mScanoutRequested;
+    mScanoutRequested = false;
+    for (uint32_t waited = 0; mFlushLoopRunning && waited < kFlushLoopDrainMs; waited += kDrainPollMs) {
+        IOSleep(kDrainPollMs);
+    }
+    endBootHold(vv::BootHoldEnd::ModeSet);
+    if (!wasRunning) {
+        vv::publishLog(this);
+        return;
+    }
+    mScanoutRequested = true;
+    publishScanout("running");
+    vv::publishLog(this);
+    mFlushLoopRunning = true;
+    thread_call_enter(mFlushCall);
 }
 
 IOReturn VirtioGpuDevice::startScanout()
@@ -174,9 +285,17 @@ IOReturn VirtioGpuDevice::startScanout()
         return kIOReturnSuccess;
     }
     mScanoutRequested = true;
-    if (!mBootScreenCopied) {
-        copyBootScreen();
-        mBootScreenCopied = true;
+    if (!mFirstScanoutCleared) {
+        mFirstScanoutCleared = true;
+        if (beginBootHold()) {
+            // SET_SCANOUT은 전송 루프가 미루기를 끝낸 뒤(첫 모드 전환이나 제한 시간) 만든다.
+            publishScanout("holding");
+            vv::publishLog(this);
+            mFlushLoopRunning = true;
+            thread_call_enter(mFlushCall);
+            return kIOReturnSuccess;
+        }
+        clearFirstScanout();
     }
     if (!setUpScanoutResource()) {
         // 루프가 kResourceRetryMs 간격으로 다시 시도한다.
@@ -198,6 +317,7 @@ void VirtioGpuDevice::stopScanout()
     for (uint32_t waited = 0; mFlushLoopRunning && waited < kFlushLoopDrainMs; waited += kDrainPollMs) {
         IOSleep(kDrainPollMs);
     }
+    endBootHold(vv::BootHoldEnd::Stop);
     if (!mStopping && mTransport != nullptr && !mGivenUp) {
         tearDownScanoutResource(true);
     }
@@ -244,6 +364,11 @@ IOReturn VirtioGpuDevice::changeMode(const vv::display::Mode &mode)
         return kIOReturnBadArgument;
     }
     if (mode == mFramebufferMode) {
+        // WindowServer가 부팅 때와 같은 해상도로 모드를 설정해도 그때 유지를 끝낸다(OSX-VirtioMETAL MA-116 결함 1). 그냥 돌아가면 유지가
+        // 제한 시간까지 이어져, 그동안 로그인 화면이 VGA 메모리로 비쳐 색이 틀어져 보이고 시간 초과 때 화면이 지워졌다.
+        if (mBootHoldMap != nullptr) {
+            endBootHoldForModeSet();
+        }
         return kIOReturnSuccess;
     }
     const vv::display::Mode previous = mFramebufferMode;
@@ -256,6 +381,8 @@ IOReturn VirtioGpuDevice::changeMode(const vv::display::Mode &mode)
         }
         tearDownScanoutResource(false);
     }
+    // 로그인 창 전 첫 모드 설정이 미루기를 끝내는 기본 시점이다. 아래에서 검게 지운 새 resource로 SET_SCANOUT한다.
+    endBootHold(vv::BootHoldEnd::ModeSet);
     mFramebufferMode = mode;
     // 새 크기만큼 검게 지운다 (이전 모드의 줄 간격으로 남은 내용이 어긋나 보이지 않게).
     bzero(mFramebuffer->cpuAddress(), static_cast<size_t>(vv::display::framebufferBytes(mode)));
@@ -296,6 +423,13 @@ void VirtioGpuDevice::runFlushLoop()
     while (mScanoutRequested && !mStopping) {
         if (mGivenUp || mTransport == nullptr) {
             break;
+        }
+        if (mBootHoldMap != nullptr) {
+            if (continueBootHold(interval)) {
+                IOSleep(interval);
+                continue;
+            }
+            sinceRetry = kResourceRetryMs;  // 제한 시간이 지났다. 바로 SET_SCANOUT한다
         }
         if (forgetLostScanout()) {
             sinceRetry = kResourceRetryMs;  // 기다리지 않고 바로 다시 만든다

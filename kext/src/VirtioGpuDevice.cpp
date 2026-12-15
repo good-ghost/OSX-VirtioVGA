@@ -1,4 +1,5 @@
 #include "VirtioGpuDevice.hpp"
+#include "VirtioGpuDeviceGate.hpp"
 #include "VirtioGpuDevicePrivate.hpp"
 
 #include <IOKit/IOCommandGate.h>
@@ -35,8 +36,6 @@ constexpr uint32_t kStatusWatchIntervalMs = 2000;
 // 보여 준다(SPDisplaysReporter 문자열 sppci_model). 펌웨어·OpenCore가 넣는 형식처럼 NUL로 끝나는 데이터로 둔다.
 constexpr const char *kModelProperty = "model";
 constexpr char kModelName[] = "Virtio GPU";
-// Poll 방식의 확인 주기 (디버그용이라 성능보다 단순함을 택했다).
-constexpr uint32_t kPollIntervalMs = 10;
 // 원하는 큐 크기. 장치 최대가 더 작으면 그에 맞춘다. 명령은 한 번에 하나씩 보내므로(REQ-024) 크게 둘 필요가 없다.
 constexpr uint16_t kDesiredQueueSize[] = {64, 16};  // controlq, cursorq
 constexpr const char *kQueueProperty[] = {"VVControlQueue", "VVCursorQueue"};
@@ -418,7 +417,7 @@ bool VirtioGpuDevice::prepareInterrupts()
     VV_LOG_INFO("gpu: irq requested=%s effective=%s (msix sources=%u, legacy index=%d)", v::irqModeName(requested),
                 v::irqModeName(mIrqMode), mMsixSourceCount, mLegacyIndex);
     if (mIrqMode == v::IrqMode::MsiX && !prepareMsix()) {
-        return false;
+        recoverFromMsixFailure();
     }
     if (mIrqMode == v::IrqMode::Intx && !prepareIntx()) {
         return false;
@@ -447,6 +446,30 @@ bool VirtioGpuDevice::prepareMsix()
     VV_LOG_INFO("gpu: MSI-X %s, %u event source(s)", sources == 1 ? "shared vector 0" : "separate vectors",
                 sources);
     return true;
+}
+
+// MSI-X 이벤트 소스를 만들지 못했을 때(macOS 13·14, OSX-VirtioMETAL MA-120). 15·26은 PCI 계층이 MSI-X 벡터를 미리 구성해
+// configureInterrupts가 kIOReturnUnsupported를 돌려주고(WI-1.005) 필요하지 않다. 13·14는 미리 구성하지 않는 것으로 보여
+// 공개 API(IOPCIDevice::configureInterrupts)로 벡터를 요청한 뒤 한 번 더 해 본다. 그래도 안 되면 화면을 IONDRV에 돌려주는
+// 대신 폴링으로 동작한다(OSX-VirtioMETAL Q-31 결정. 14에서 폴링으로 2D·Metal 동작 확인).
+void VirtioGpuDevice::recoverFromMsixFailure()
+{
+    releaseInterrupts();  // 일부만 만든 소스를 정리한다
+    const IOReturn configured =
+        mPci->configureInterrupts(kIOInterruptTypePCIMessagedX, 1, v::kSeparateMsixVectors);
+    VV_LOG_INFO("gpu: configureInterrupts(MSI-X, 1..%u) -> 0x%x", v::kSeparateMsixVectors, configured);
+    if (configured == kIOReturnSuccess) {
+        findInterruptSources();
+        publishInterruptSources();
+        if (mMsixSourceCount > 0 && prepareMsix()) {
+            setProperty("VVIrqFallback", "msix-configured");
+            return;
+        }
+        releaseInterrupts();
+    }
+    VV_LOG_ERR("gpu: MSI-X unavailable, falling back to polling");
+    mIrqMode = v::IrqMode::Poll;
+    setProperty("VVIrqFallback", "poll");
 }
 
 bool VirtioGpuDevice::prepareIntx()
@@ -637,6 +660,11 @@ void VirtioGpuDevice::handleSharedEvent()
     if (mTransport->deviceRead32(offsetof(Gpu, eventsRead)) != 0) {
         handleConfigEvent();
     }
+    handlePendingQueues();
+}
+
+void VirtioGpuDevice::handlePendingQueues()
+{
     for (unsigned queue = 0; queue < kQueueCount; ++queue) {
         if (mQueues[queue] != nullptr && mQueues[queue]->ring().pendingCompletions() != 0) {
             handleQueueEvent(queue);
@@ -701,8 +729,23 @@ void VirtioGpuDevice::pollTimerFired(OSObject *owner, IOTimerEventSource *sender
     if (self == nullptr || self->mTransport == nullptr) {
         return;
     }
-    self->handleSharedEvent();
-    sender->setTimeoutMS(kPollIntervalMs);
+    if (self->mPollPacer.due(v::pollIntervalMs(self->mPollBusy))) {
+        self->handleSharedEvent();
+    } else {
+        self->handlePendingQueues();
+    }
+    self->mPollBusy = self->mSlots.hasInFlight();
+    sender->setTimeoutMS(v::pollIntervalMs(self->mPollBusy));
+}
+
+void VirtioGpuDevice::pollSoon()
+{
+    // 이미 짧은 주기면 그대로 둔다. 제출할 때마다 다시 걸면 확인이 계속 뒤로 밀린다.
+    if (mPollTimer == nullptr || mPollBusy) {
+        return;
+    }
+    mPollBusy = true;
+    mPollTimer->setTimeoutMS(v::pollIntervalMs(true));
 }
 
 bool VirtioGpuDevice::allocateFramebuffer(const vv::display::Mode &mode)
@@ -873,12 +916,22 @@ void VirtioGpuDevice::startTimers()
         VV_LOG_ERR("gpu: poll timer setup failed");
         return;
     }
-    mPollTimer->setTimeoutMS(kPollIntervalMs);
+    mPollTimer->setTimeoutMS(v::pollIntervalMs(mPollBusy));
 }
 
 void VirtioGpuDevice::stopTimers()
 {
-    IOTimerEventSource **timers[] = {&mStatusTimer, &mPollTimer, &mTestResetTimer, &mPatternTimer, &mTakeoverTimer};
+    // mPollTimer는 명령을 보내는 스레드도 쓴다(pollSoon). 게이트 안에서 먼저 거두어, 놓은 타이머를 다시 걸지 않게 한다.
+    IOTimerEventSource *pollTimer = mPollTimer;
+    if (mGate != nullptr) {
+        inGate([this]() {
+            mPollTimer = nullptr;
+            mPollBusy = false;
+            return kIOReturnSuccess;
+        });
+    }
+    mPollTimer = nullptr;
+    IOTimerEventSource **timers[] = {&mStatusTimer, &pollTimer, &mTestResetTimer, &mPatternTimer, &mTakeoverTimer};
     for (IOTimerEventSource **timer : timers) {
         if (*timer == nullptr) {
             continue;

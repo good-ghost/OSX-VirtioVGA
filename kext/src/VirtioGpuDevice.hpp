@@ -14,7 +14,8 @@
 //   MSI-X(기본): 소스가 3개 이상이면 벡터 0 config, 1 controlq, 2 cursorq. 1~2개면 셋 다 벡터 0을 같이 쓰고,
 //     인터럽트마다 config 이벤트와 두 큐를 모두 확인한다.
 //   INTx: 레거시(레벨) 소스가 있을 때만. 필터에서 ISR을 읽어(읽으면 지워짐) 원인을 저장하고 워크루프에서 처리한다.
-//   Poll: 디버그용이자 마지막 대체 수단. 타이머로 used 링과 config 이벤트를 확인한다.
+//   Poll: 마지막 대체 수단이자 13·14의 방식(OSX-VirtioMETAL MA-121). 타이머로 used 링과 config 이벤트를 확인한다. 장치가 쥔 명령이 있는
+//     동안만 1 ms마다 확인하고 없으면 10 ms로 돌아간다(OSX-VirtioMETAL WI-30.004).
 //   요청한 방식의 소스가 없으면 MSI-X → INTx → Poll 순으로 내려간다.
 // 모든 처리는 이 서비스의 워크루프에서 직렬화된다.
 //
@@ -31,6 +32,7 @@
 #include <kern/thread_call.h>
 
 #include "vv/BlobTable.hpp"
+#include "vv/BootHold.hpp"
 #include "vv/Capset.hpp"
 #include "vv/CommandSlots.hpp"
 #include "vv/Cursor.hpp"
@@ -129,6 +131,8 @@ private:
     // 3 = 복구가 일어날 때까지 controlq를 장치에 알리지 않아 명령 시간 초과를 일으킴 (T-13).
     IOReturn runResetTest(uint32_t kind);
     bool prepareInterrupts();
+    // MSI-X를 만들지 못했을 때: configureInterrupts로 벡터를 요청해 다시 해 보고, 안 되면 폴링으로 바꾼다(OSX-VirtioMETAL WI-28.006).
+    void recoverFromMsixFailure();
     bool prepareMsix();
     bool prepareIntx();
     void findInterruptSources();
@@ -265,8 +269,19 @@ private:
     bool forgetLostScanout();
     void tearDownScanoutResource(bool disableScanout);
     void publishScanout(const char *state);
-    // 부트 화면(펌웨어 GOP 프레임버퍼)을 우리 프레임버퍼로 복사한다 (WI-2.009, REQ-035). scanout 연결 직전에 부른다.
-    void copyBootScreen();
+    // 첫 scanout 전에 프레임버퍼를 검게 지운다 (OSX-VirtioMETAL WI-26.002, OSX-VirtioMETAL REQ-035 v4.9). scanout 연결 직전에 부른다.
+    void clearFirstScanout();
+    // 부팅 화면 동안 첫 SET_SCANOUT을 미루고 우리 화면을 VGA(GOP) 메모리에 비춘다(OSX-VirtioMETAL WI-27.006, OSX-VirtioMETAL REQ-035 v4.12, 기본 켜짐,
+    // boot-arg `vvideo_boot_hold=<ms>`로 제한 시간을 바꾸고 0이면 끔). 첫 SET_SCANOUT 직후 호스트가 약 0.7초 다르게 보여 주는 결함(OSX-VirtioMETAL MA-100)을, 화면이 어차피
+    // 검게 바뀌는 첫 모드 전환(로그인 창 전) 때로 옮겨 보이지 않게 하려는 시도다. 시작했으면 true.
+    bool beginBootHold();
+    // 비춤을 끝내고 VGA 메모리 매핑을 푼다. 우리 화면을 지울지는 이유에 따른다(vv/BootHold.hpp: 모드 설정·멈춤은
+    // 전환 순간이 검게 보이도록 지우고, 시간 초과는 WindowServer가 그린 화면을 지키려고 지우지 않음, OSX-VirtioMETAL MA-116).
+    void endBootHold(vv::BootHoldEnd end);
+    // 같은 해상도의 모드 설정에서 유지를 끝낸다: 전송 루프를 멈추고 끝낸 뒤 다시 돌린다(OSX-VirtioMETAL WI-28.001).
+    void endBootHoldForModeSet();
+    // 전송 루프 한 주기의 비춤. 계속 미루는 중이면 true, 제한 시간이 지나 끝냈으면 false.
+    bool continueBootHold(uint32_t elapsedMs);
     // 우리 장치가 화면을 맡을 수 없게 되면(시작 실패) GPU PCI 장치의 AAPL,iokit-ignore-ndrv를 지우고 매칭을 다시 돌려
     // IONDRV가 화면을 맡게 한다 (WI-2.008, REQ-004, REQ-005, AC-06). 실행 중 종료가 아니라 "붙이기"라 안전하다.
     void restoreNdrv(const char *reason);
@@ -284,6 +299,9 @@ private:
     void handleQueueEvent(unsigned queue);
     void handleConfigEvent();
     void handleSharedEvent();
+    void handlePendingQueues();
+    // 명령을 보낸 뒤 게이트 안에서 부른다. Poll 방식이면 확인 주기를 짧게 바꾸고, 아니면 아무 일도 하지 않는다.
+    void pollSoon();
 
     static void msixFired(OSObject *owner, IOInterruptEventSource *sender, int count);
     static bool intxFilter(OSObject *owner, IOFilterInterruptEventSource *sender);
@@ -361,6 +379,8 @@ private:
 
     IOTimerEventSource *mStatusTimer = nullptr;
     IOTimerEventSource *mPollTimer = nullptr;
+    bool mPollBusy = false;  // 짧은 주기로 확인하는 중. 게이트 안에서만 바꾼다
+    vv::virtio::PollConfigPacer mPollPacer;
     IOTimerEventSource *mTestResetTimer = nullptr;
     bool mTestMuteControl = false;  // 시험: 복구 때까지 controlq를 알리지 않는다
     thread_call_t mDisplayQueryCall = nullptr;
@@ -417,7 +437,13 @@ private:
     size_t mEdidBytes = 0;
     uint32_t mDisplayEvents = 0;
     volatile bool mDisplayChangePending = false;  // config 이벤트(워크루프)가 세우고 확인 thread_call이 처리한다
-    bool mBootScreenCopied = false;  // 부트 화면은 첫 scanout에서 한 번만 복사한다
+    bool mFirstScanoutCleared = false;  // 첫 scanout 전에 한 번만 검게 지운다
+    IOMemoryMap *mBootHoldMap = nullptr;  // 첫 SET_SCANOUT을 미루는 동안 비추는 VGA(GOP) 메모리 (OSX-VirtioMETAL WI-27.006)
+    uint32_t mBootHoldRowBytes = 0;       // VGA 메모리의 줄 간격
+    uint32_t mBootHoldRemainingMs = 0;    // 남은 제한 시간
+    uint32_t mBootHoldHeldMs = 0;         // 미룬 시간(진단)
+    uint32_t mBootHoldSinceMirrorMs = 0;  // 마지막 비춤 뒤 지난 시간
+    uint32_t mBootHoldMirrors = 0;        // 비춘 횟수(진단)
     uint32_t mFlushes = 0;
     uint32_t mFlushErrors = 0;
     uint32_t mScanoutSetups = 0;

@@ -2,13 +2,13 @@
 
 English | [한국어](NEW-VM-INSTALL.md)
 
-Starting with VirtioVGA 0.9.0, installation is done with an installer package (`VirtioVGA-<version>.pkg`). This document describes a VM on which the driver is being installed for the first time. How to build from source or replace individual files by hand is in [INSTALL.en.md](INSTALL.en.md).
+VirtioVGA is installed with an installer package (`VirtioVGA-<version>.pkg`). This document describes a VM on which the driver is being installed for the first time. How to build from source or replace individual files by hand is in [INSTALL.en.md](INSTALL.en.md).
 
 ## 1. Requirements and conditions
 
 | Item | Condition |
 | ---- | ---- |
-| Guest | Intel (x86_64) macOS 13.7.8 `22H730`, 14.8.9 `23J631`, 15.8.3 `24H241`, 15.8.4 `24H326`, 26.7.3 `25G342`, 26.7.4 `25G429` (from 0.9.4; 15.x only through 0.9.3). On 13 and 14 the driver uses polling instead of MSI-X |
+| Guest | Intel (x86_64) macOS 13.7.8 `22H730`, 14.8.9 `23J631`, 15.8.3 `24H241`, 15.8.4 `24H326`, 26.7.3 `25G342`, 26.7.4 `25G429`. On 13 and 14 the driver uses polling instead of MSI-X |
 | Host | QEMU/KVM (OSX-KVM). The display device must be `-device virtio-vga` (or `virtio-vga-gl`) |
 | Boot loader | OpenCore. Verified version: 1.0.6. `Disabled` is recommended for `Misc > Security > SecureBootModel` |
 | Privileges | An administrator account (sudo) on the guest |
@@ -95,8 +95,8 @@ To install from Finder, right-click the file and choose **Open**. The package in
 | Location | Contents |
 | ---- | ---- |
 | `/Library/Extensions/VirtioVGA.kext` | Main driver. After installation it is registered in the auxiliary kernel collection with `kmutil load -z -p` |
-| `/Library/Application Support/VirtioVGA/` | Helper kext (`VirtioVGANdrvBlocker.kext`), `opencore-setup.sh`, `uninstall.sh`, `vvstat`, `LICENSE`, the window-size agent `VirtioVGA Dynamic Resize.app` (`vvresize` through 0.9.3) |
-| `/Library/PreferencePanes/VirtioVGA.prefPane` | VirtioVGA pane in System Settings (status and license, 0.9.4) |
+| `/Library/Application Support/VirtioVGA/` | Helper kext (`VirtioVGANdrvBlocker.kext`), `opencore-setup.sh`, `uninstall.sh`, `vvstat`, `LICENSE`, the window-size agent `VirtioVGA Dynamic Resize.app` |
+| `/Library/PreferencePanes/VirtioVGA.prefPane` | VirtioVGA pane in System Settings (status and license) |
 | `/Library/LaunchAgents/local.virtiovga.vvresize.plist` | Automatic window-size switching agent (starts at login) |
 
 Even if the message "The install requires restarting now" appears, **do not reboot yet.** The OpenCore setup in the next step must be done first.
@@ -114,7 +114,7 @@ The script does the following.
 3. Copies the helper kext `VirtioVGANdrvBlocker.kext` to `EFI/OC/Kexts` and adds an entry to `Kernel > Add`. This kext keeps the existing display driver (IONDRV) from attaching to the virtio GPU early in boot.
 4. Sets `csr-active-config` to `0x201` (`01020000`, only Kext Signing disabled). This is needed to load the unsigned main driver from the auxiliary kernel collection.
 
-**New VM with SIP still on** (from 0.9.4): the package cannot register the main kext on install and leaves it "pending". The first run then only adds SIP 0x201 and keeps the helper kext off (turning on the helper without the main kext leaves the boot screen stuck). After a restart, run `opencore-setup.sh` once more: it registers the main kext and turns the helper on. Restart again to finish. The script reports "(1/2)" on its last line.
+**New VM with SIP still on**: the package cannot register the main kext on install and leaves it "pending". The first run then only adds SIP 0x201 and keeps the helper kext off (turning on the helper without the main kext leaves the boot screen stuck). After a restart, run `opencore-setup.sh` once more: it registers the main kext and turns the helper on. Restart again to finish. The script reports "(1/2)" on its last line.
 
 To see only what would change, run it with `--dry-run`. When it finishes, the last line of the output shows the command to revert. Write down the backup file name.
 
@@ -172,9 +172,9 @@ sudo "/Library/Application Support/VirtioVGA/uninstall.sh"
 
 In order, it disables the helper kext in OpenCore (`Enabled false` after a backup), deletes the agent and the main driver, and then rebuilds the auxiliary kernel collection. Reboot when it finishes. If only the helper kext remains and the main driver is gone, the existing display driver is also blocked and no screen appears, so do not delete things by hand; use this script. The auxiliary kernel collection rebuild step of the removal script has not yet actually been run.
 
-## 10. Upgrading from versions before 0.9.0
+## 10. Upgrading from development builds under the old name (Virtio-Video)
 
-The names changed in 0.9.0 (`VirtioVideo.kext` → `VirtioVGA.kext`, `VirtioVideoNdrvBlocker.kext` → `VirtioVGANdrvBlocker.kext`, bundle id `local.virtiovideo.*` → `local.virtiovga.*`). Install in the same order as for a new VM (steps 4 to 6).
+Earlier development builds were named Virtio-Video (`VirtioVideo.kext`, `VirtioVideoNdrvBlocker.kext`, bundle id `local.virtiovideo.*`). The installer package removes the old kext and agent and `opencore-setup.sh` replaces the old OpenCore entries, so install in the same order as for a new VM (steps 4 to 6).
 
 - The package deletes the old `/Library/Extensions/VirtioVideo.kext` and the old agent (`local.virtiovideo.vvresize`).
 - `opencore-setup.sh` deletes the old `VirtioVideo*` entries in `Kernel > Add` and the old kext folders on the EFI, and adds the new entries.

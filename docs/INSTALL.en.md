@@ -2,12 +2,12 @@
 
 English | [한국어](INSTALL.md)
 
-Target environment: OSX-KVM guest macOS 13.7.8 `22H730`, 14.8.9 `23J631`, 15.8.3 `24H241`, 15.8.4 `24H326`, 26.7.3 `25G342`, 26.7.4 `25G429` (from 0.9.4; 15.x only through 0.9.3), OpenCore 1.0.6 and 1.0.8, EFI partition `disk0s1`, QEMU `-device virtio-vga`.
+Target environment: OSX-KVM guest macOS 13.7.8 `22H730`, 14.8.9 `23J631`, 15.8.3 `24H241`, 15.8.4 `24H326`, 26.7.3 `25G342`, 26.7.4 `25G429`, OpenCore 1.0.6 and 1.0.8, EFI partition `disk0s1`, QEMU `-device virtio-vga`.
 Rewritten as of 2026-11-25 (WI-5.009). When the configuration changes, this document is updated as well.
 
 The kext runs in the kernel. Do the preparation in §1 first every time you install or update.
 
-**When installing on a new VM, follow [NEW-VM-INSTALL.en.md](NEW-VM-INSTALL.en.md) (pkg).** This document covers the development procedure of building from source and installing/replacing individual files by hand, along with details of settings and rollback. The names changed in 0.9.0 (`VirtioVideo` → `VirtioVGA`, bundle id `local.virtiovideo.*` → `local.virtiovga.*`).
+**When installing on a new VM, follow [NEW-VM-INSTALL.en.md](NEW-VM-INSTALL.en.md) (pkg).** This document covers the development procedure of building from source and installing/replacing individual files by hand, along with details of settings and rollback. Earlier development builds were named VirtioVideo (bundle id `local.virtiovideo.*`; now `VirtioVGA`, `local.virtiovga.*`).
 
 ## Components at a glance
 
@@ -15,7 +15,7 @@ The kext runs in the kernel. Do the preparation in §1 first every time you inst
 | --------- | ---- | --------- | ---- |
 | `VirtioVGA.kext` (main driver) | `/Library/Extensions` | Auxiliary kernel collection (`kmutil load -z -p`, then reboot) | virtio-gpu device initialization, `IOFramebuffer`, screen transfer, cursor, EDID |
 | `VirtioVGANdrvBlocker.kext` (helper) | `EFI/OC/Kexts` | OpenCore injection (Boot KC) | Adds `AAPL,iokit-ignore-ndrv` to the GPU PCI device early in boot so that IONDRV does not attach |
-| Agent `VirtioVGA Dynamic Resize` (`vvresize` through 0.9.3) | pkg: `/Library/Application Support/VirtioVGA/VirtioVGA Dynamic Resize.app` + `/Library/LaunchAgents`, development: `~/Library/Application Support/VirtioVGA` (`scripts/vvresize-agent.sh install`) | Starts at login | Completes the automatic host window-size switching (§5.4). Keep only one of the two |
+| Agent `VirtioVGA Dynamic Resize` | pkg: `/Library/Application Support/VirtioVGA/VirtioVGA Dynamic Resize.app` + `/Library/LaunchAgents`, development: `~/Library/Application Support/VirtioVGA` (`scripts/vvresize-agent.sh install`) | Starts at login | Completes the automatic host window-size switching (§5.4). Keep only one of the two |
 | Tools (pkg) | `/Library/Application Support/VirtioVGA` | — | `opencore-setup.sh` (OpenCore setup), `uninstall.sh` (removal), `vvstat` (status query) |
 
 - Why the main driver is not injected through OpenCore: a kext that uses IOGraphicsFamily symbols does not load through OpenCore injection (T-04).
@@ -125,9 +125,9 @@ sudo /usr/libexec/PlistBuddy -c "Set :NVRAM:Add:7C436110-AB2A-4BBB-A880-FE41995C
 | `vvideo_autoresize` | 0 / 1 | Info.plist value | Automatic host window-size switching (§5.4) |
 | `vvideo_log` | 0 / 1 / 2 | 1 | Log level (0 error, 1 info, 2 debug) |
 | `vvideo_irq` | 0 / 1 / 2 | 0 | Interrupt mode (MSI-X / INTx / Poll). On this device, 1 falls back to Poll |
-| `vvideo_3d` | 0 / 1 | 0 | Experimental (0.9.3 and later): turns on guest Vulkan (Venus). The host needs `venus=on,blob=on,hostmem=`; if the conditions are not met it works in 2D. See [VULKAN.en.md](VULKAN.en.md) for how to use it |
+| `vvideo_3d` | 0 / 1 | 0 | Experimental: turns on guest Vulkan (Venus). The host needs `venus=on,blob=on,hostmem=`; if the conditions are not met it works in 2D. See [VULKAN.en.md](VULKAN.en.md) for how to use it |
 | `vvideo_fail` | 1 / 2 / 3 | none | For testing: injects a failure at the transport layer, device initialization, or framebuffer stage (to check that it falls back to IONDRV) |
-| `vvideo_test_reset` | 1, 2 | none | For testing: after 30 seconds, 1 simulates a device reset and 2 leaves commands unnotified until recovery to check the timeout and recovery (0.9.2 and later; while running, `vvctl reset 3`, 0.9.3 and later) |
+| `vvideo_test_reset` | 1, 2 | none | For testing: after 30 seconds, 1 simulates a device reset and 2 leaves commands unnotified until recovery to check the timeout and recovery (while running, `vvctl reset 3`) |
 | `vvideo_test_pattern` | 1 | none | For testing: color bands for 15 seconds after 90 seconds |
 | `vvideo_takeover` | 1 | none | For testing: takes over from IONDRV while running. **May cause a panic** |
 
@@ -137,7 +137,7 @@ These are defaults set by installing the kext alone, without editing the EFI. Th
 
 | Key | Default | Meaning |
 | -- | ---- | ---- |
-| `VVCursorScale` | 100 | Hardware cursor size (%). QEMU GTK draws the cursor without the window scale factor. When a HiDPI guest (2560×1600) is shown at half size, such as in a 1280×800 host window, set 50 (boot-arg `vvideo_cursor_scale=50`). Default 100 since 0.9.1 (WI-4.001) |
+| `VVCursorScale` | 100 | Hardware cursor size (%). QEMU GTK draws the cursor without the window scale factor. When a HiDPI guest (2560×1600) is shown at half size, such as in a 1280×800 host window, set 50 (boot-arg `vvideo_cursor_scale=50`). Default 100 (WI-4.001) |
 | `VVDirtyFlush` | 0 | Transfer only changed regions. Measurements showed no gain on the host and only increased guest CPU, so it is off |
 | `VVDirtyTile` | 64 | Change detection tile size |
 | `VVAutoResize` | 1 | Automatic host window-size switching (§5.4). With 0, the mode list is not changed even when the window size changes |
@@ -155,7 +155,7 @@ scripts/vvctl.sh dirty 1
 When you resize the QEMU window on the host, the guest resolution changes to that size. It consists of two parts: the driver and the agent.
 
 1. Driver: when it receives a window-size event, it adds that size as a dynamic mode (ID 100), and when events stop for 600 ms it notifies IOGraphics of a connection change. WindowServer rereads the mode list and switches to ID 100, the EDID preferred resolution (= the window size).
-2. Agent (`VirtioVGA Dynamic Resize`; `vvresize` through 0.9.3): WindowServer then returns to the mode saved in the display settings. If the saved mode is a standard mode (for example 1920×1080 chosen in System Settings), the agent switches back to ID 100 and saves it in the settings. Once saved, subsequent changes are made by WindowServer alone.
+2. Agent (`VirtioVGA Dynamic Resize`): WindowServer then returns to the mode saved in the display settings. If the saved mode is a standard mode (for example 1920×1080 chosen in System Settings), the agent switches back to ID 100 and saves it in the settings. Once saved, subsequent changes are made by WindowServer alone.
 
 Install, check, remove (no sudo needed, log `~/Library/Logs/vvresize.log`):
 
@@ -251,7 +251,7 @@ Even if the screen freezes, the Claude desktop session keeps running inside the 
 | Unloading at runtime | Not supported. Running `kmutil unload` while the driver is in charge of the screen leaves the VM stopped in a panic state (WI-5.003) |
 | System sleep | A setting that disables it (`pmset -a sleep 0`) is recommended. A QEMU VM does not wake from S3 on key input. Going to sleep works without a panic, but waking could not be tested (WI-4.003) |
 | Display sleep | Supported. During sleep the host window shows "Display output is not active." and it returns on key input (WI-4.002) |
-| Agent starts late on 26 | Until the first keyboard or mouse input after login, macOS 26 keeps the login session in on-demand-only mode and holds back login items (including some of Apple's agents). So the window-resize agent (VirtioVGA Dynamic Resize) starts after the first input. On a VM without input, `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize` starts it (checked in 0.9.4) |
+| Agent starts late on 26 | Until the first keyboard or mouse input after login, macOS 26 keeps the login session in on-demand-only mode and holds back login items (including some of Apple's agents). So the window-resize agent (VirtioVGA Dynamic Resize) starts after the first input. On a VM without input, `launchctl kickstart gui/$(id -u)/local.virtiovga.vvresize` starts it |
 | Metal and transparency effects | Not available. As a 2D framebuffer driver, no Metal device is created. Metal wallpapers such as Sequoia are replaced with a solid color, and the menu bar and Dock are opaque (Q-12, WI-5.007) |
 | Recording | Guest `screencapture -V` fails. Record the screen on the host |
 | Window minimize animation | At 2560×1600 HiDPI, minimize (Genie) takes 3–10 seconds and looks choppy. This is because there is no Metal, so WindowServer draws with the CPU. At 1280×800 1:1 it takes 1–3 seconds, similar to IONDRV. Workaround: a 1:1 mode or the Dock minimize effect "Scale" |
@@ -275,7 +275,7 @@ Even if the screen freezes, the Claude desktop session keeps running inside the 
 | `config.plist.bak-20261125-minimize` | Before the minimize comparison with IONDRV | boot-args `keepsyms=1` |
 | `config.plist.bak-20261125-wi5010` | Before the WI-5.010 AC-05/06 reboot tests | boot-args `keepsyms=1` |
 | `config.plist.bak-20261125-wi6001` | Before the WI-6.001 test of turning off automatic switching | boot-args `keepsyms=1` |
-| `config.plist.bak-20261125-200809-virtiovga` | Before the 0.9.0 rename and the first `opencore-setup.sh` run | Old VirtioVideo and VirtioVideoNdrvBlocker entries present |
+| `config.plist.bak-20261125-200809-virtiovga` | Before the rename (VirtioVideo → VirtioVGA) and the first `opencore-setup.sh` run | Old VirtioVideo and VirtioVideoNdrvBlocker entries present |
 | `config.plist.bak-20261125-201204-virtiovga` | Before re-running `opencore-setup.sh` (upgrade test) | VirtioVGANdrvBlocker entry present |
 
 All backups in the table above except `wi2004-redo` disappeared from the EFI when the 2026-11-24 host snapshot "WI-001" was restored.

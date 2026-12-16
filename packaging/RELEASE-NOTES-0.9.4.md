@@ -34,7 +34,7 @@ First packaged release of VirtioVGA, a virtio-gpu 2D framebuffer driver (kext) f
 
 - With the boot-arg `vvideo_3d=1` and the host option `-device virtio-vga-gl,venus=on,blob=on,hostmem=256M`, programs in the guest can use the host GPU through Vulkan (Mesa Venus). Without `vvideo_3d=1` it stays a 2D driver
 - Commands to the device are sent through several slots, so 3D work does not block display transfers
-- The package contains only the kernel driver. The Mesa Venus Vulkan driver is built from the repository (`mesa/`); see [docs/VULKAN.en.md](https://github.com/good-ghost/OSX-VirtioVGA/blob/v0.9.4/docs/VULKAN.en.md)
+- The package contains only the kernel driver. The Mesa Venus Vulkan driver is built from the repository (`mesa/`); see [docs/VULKAN.en.md](https://github.com/good-ghost/OSX-VirtioVGA/blob/main/docs/VULKAN.en.md)
 
 The 2D improvements for macOS 13, 14 and 26, the settings pane, the agent name and the boot screen come from [OSX-VirtioMETAL](https://github.com/good-ghost/OSX-VirtioMETAL), a separate project that adds a Metal device. Its Metal code is not included.
 
@@ -63,7 +63,7 @@ QEMU 10.0.13, OpenCore 1.0.8, Lilu 1.7.2, VirtualSMC 1.3.8, WhateverGreen 1.7.1.
 
 ### Install
 
-Download `VirtioVGA-0.9.4.pkg` and `VirtioVGA-0.9.4.pkg.sha256`, then follow [docs/NEW-VM-INSTALL.en.md](https://github.com/good-ghost/OSX-VirtioVGA/blob/v0.9.4/docs/NEW-VM-INSTALL.en.md):
+Download `VirtioVGA-0.9.4.pkg` and `VirtioVGA-0.9.4.pkg.sha256`, then follow [docs/NEW-VM-INSTALL.en.md](https://github.com/good-ghost/OSX-VirtioVGA/blob/main/docs/NEW-VM-INSTALL.en.md):
 
 1. Take a host disk snapshot of the VM.
 2. `shasum -a 256 -c VirtioVGA-0.9.4.pkg.sha256`
@@ -109,7 +109,7 @@ VirtioVGA의 첫 패키지 릴리스입니다. QEMU/KVM(OSX-KVM)의 macOS 게스
 
 - boot-arg `vvideo_3d=1`과 호스트 옵션 `-device virtio-vga-gl,venus=on,blob=on,hostmem=256M`을 주면 게스트 프로그램이 Vulkan(Mesa Venus)으로 호스트 GPU를 씁니다. `vvideo_3d=1`이 없으면 2D 드라이버로만 동작합니다
 - 장치 명령을 여러 슬롯으로 보내므로 3D 작업이 화면 전송을 막지 않습니다
-- 패키지에는 커널 드라이버만 들어 있습니다. Mesa Venus Vulkan 드라이버는 저장소(`mesa/`)에서 빌드합니다. [docs/VULKAN.md](https://github.com/good-ghost/OSX-VirtioVGA/blob/v0.9.4/docs/VULKAN.md)를 따라 주세요
+- 패키지에는 커널 드라이버만 들어 있습니다. Mesa Venus Vulkan 드라이버는 저장소(`mesa/`)에서 빌드합니다. [docs/VULKAN.md](https://github.com/good-ghost/OSX-VirtioVGA/blob/main/docs/VULKAN.md)를 따라 주세요
 
 macOS 13·14·26 지원, 설정 패널, 에이전트 이름, 부팅 화면 같은 2D 개선은 Metal 장치를 더하는 별도 프로젝트 [OSX-VirtioMETAL](https://github.com/good-ghost/OSX-VirtioMETAL)에서 가져왔습니다. Metal 코드는 들어 있지 않습니다.
 
@@ -138,7 +138,7 @@ QEMU 10.0.13, OpenCore 1.0.8, Lilu 1.7.2, VirtualSMC 1.3.8, WhateverGreen 1.7.1.
 
 ### 설치
 
-`VirtioVGA-0.9.4.pkg`와 `VirtioVGA-0.9.4.pkg.sha256`을 내려받은 뒤 [docs/NEW-VM-INSTALL.md](https://github.com/good-ghost/OSX-VirtioVGA/blob/v0.9.4/docs/NEW-VM-INSTALL.md)를 따라 주세요.
+`VirtioVGA-0.9.4.pkg`와 `VirtioVGA-0.9.4.pkg.sha256`을 내려받은 뒤 [docs/NEW-VM-INSTALL.md](https://github.com/good-ghost/OSX-VirtioVGA/blob/main/docs/NEW-VM-INSTALL.md)를 따라 주세요.
 
 1. 호스트에서 VM 디스크 스냅샷을 만듭니다.
 2. `shasum -a 256 -c VirtioVGA-0.9.4.pkg.sha256`
